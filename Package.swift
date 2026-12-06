@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "VoiceInputCore", targets: ["VoiceInputCore"]),
     ],
     dependencies: [
-        .package(path: "../../../mac_app/TranscribeKit"),
+        .package(path: "../../../工具应用/TranscribeKit"),
     ],
     targets: [
         .target(
