@@ -9,8 +9,9 @@ TRANSCRIBE_CPP="${TRANSCRIBE_CPP:-}"
 if [[ -z "$TRANSCRIBE_CPP" ]]; then
     for candidate in \
         "$ROOT/vendor/transcribe.cpp" \
-        "$ROOT/../../1agents_app/reference_repo/transcribe.cpp" \
-        "$HOME/Documents/01-开发项目/1agents/1agents_app/reference_repo/transcribe.cpp"
+        "$ROOT/../../_archive/1agents_app/reference_repo/transcribe.cpp" \
+        "$HOME/Documents/01-开发项目/1agents/_archive/1agents_app/reference_repo/transcribe.cpp" \
+        "$HOME/Documents/01-开发项目/一芥产品/voice_type/transcribe.cpp"
     do
         if [[ -f "$candidate/include/transcribe.h" ]]; then
             TRANSCRIBE_CPP="$(cd "$candidate" && pwd)"
@@ -20,6 +21,7 @@ if [[ -z "$TRANSCRIBE_CPP" ]]; then
 fi
 if [[ -z "${TRANSCRIBE_CPP}" || ! -f "$TRANSCRIBE_CPP/include/transcribe.h" ]]; then
     echo "error: transcribe.cpp not found. Set TRANSCRIBE_CPP to the repo root." >&2
+    echo '       仅 make native 需要源码；TranscribeKit 已自带预编译的 TranscribeCpp.xcframework。' >&2
     exit 1
 fi
 

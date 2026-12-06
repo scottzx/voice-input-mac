@@ -19,8 +19,9 @@
 ## 要求
 
 - Apple Silicon，macOS 14+
-- cmake、ninja、Xcode CLT
-- 本机已有 `transcribe.cpp`（开发机上在 `1agents_app/reference_repo/transcribe.cpp`）
+- Swift 5.9+（Xcode CLT）
+- 工作区里的 `TranscribeKit`（本仓库的 `../../../工具应用/TranscribeKit`，自带预编译的 `Vendor/TranscribeCpp.xcframework`）
+- 仅 `make native`（从源码重编框架）才需要：cmake、ninja 和本机 `transcribe.cpp`（旧开发机上曾放在 `1agents/_archive/1agents_app/reference_repo/transcribe.cpp`）
 
 运行时模型查找顺序：
 用户在设置里选的模型 → `$VOICE_INPUT_MODEL` → 应用包内置模型（若有） → 统一共享模型 `~/.transcribe_models/` → 本机 Application Support / `~/.voice_input_mac` / `~/.1agents` / 开发目录。
@@ -29,8 +30,9 @@
 ## 构建
 
 ```bash
-cd services/voice_input_mac
-make            # 编 macOS xcframework + 应用
+cd 1agents/apps/voice_input_mac
+make            # 编译应用（复用 TranscribeKit 自带的预编译框架）
+make native     # 可选：从 transcribe.cpp 源码重编 macOS xcframework
 make run        # 打开 VoiceInputMac.app
 make test
 make install    # 拷到 ~/Applications/VoiceInputMac.app，给别人先用这版
@@ -48,12 +50,12 @@ xcrun notarytool store-credentials VoiceInputNotary \
   --password "xxxx-xxxx-xxxx-xxxx"
 ```
 
-第一次 `make native` 会编 ggml/Metal，大概几分钟。之后只改 Swift 时 `make app` 即可。
+`make native` 会编 ggml/Metal，大概几分钟，只在需要更新底层推理库时执行；平时改 Swift 只跑 `make app`。
 
 自定义 transcribe.cpp 路径：
 
 ```bash
-make TRANSCRIBE_CPP=/path/to/transcribe.cpp
+make native TRANSCRIBE_CPP=/path/to/transcribe.cpp
 ```
 
 ## 权限

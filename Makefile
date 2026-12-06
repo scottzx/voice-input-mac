@@ -1,5 +1,15 @@
-TRANSCRIBE_CPP ?= $(abspath ../../1agents_app/reference_repo/transcribe.cpp)
+# transcribe.cpp 源码树，只有 `make native`（从源码重编 xcframework）才需要。
+# 日常 `make app` / `make test` 直接复用 TranscribeKit 自带的预编译框架。
+# 覆盖方式：make native TRANSCRIBE_CPP=/path/to/transcribe.cpp
+TRANSCRIBE_CPP_CANDIDATES := vendor/transcribe.cpp \
+	../../_archive/1agents_app/reference_repo/transcribe.cpp \
+	$(HOME)/Documents/01-开发项目/一芥产品/voice_type/transcribe.cpp
+TRANSCRIBE_CPP ?= $(shell for d in $(TRANSCRIBE_CPP_CANDIDATES); do \
+	if [ -f "$$d/include/transcribe.h" ]; then (cd "$$d" && pwd); break; fi; done)
+TRANSCRIBEKIT ?= $(abspath ../../../工具应用/TranscribeKit)
 XCFRAMEWORK := $(CURDIR)/Vendor/TranscribeCpp.xcframework
+# 打进 .app 的框架：本地编出来的优先，否则用 TranscribeKit 自带的 xcframework。
+BUNDLE_XCFRAMEWORK := $(firstword $(wildcard $(XCFRAMEWORK) $(TRANSCRIBEKIT)/Vendor/TranscribeCpp.xcframework))
 APP := $(CURDIR)/VoiceInputMac.app
 SWIFT_FLAGS := --configuration release
 export TRANSCRIBE_CPP
@@ -12,6 +22,10 @@ DMG := $(CURDIR)/dist/VoiceInputMac-$(shell /usr/libexec/PlistBuddy -c 'Print CF
 all: app
 
 vendor:
+	@if [ -z "$(TRANSCRIBE_CPP)" ]; then \
+		echo "error: transcribe.cpp source not found. Set TRANSCRIBE_CPP=/path/to/transcribe.cpp (only make native needs it)." >&2; \
+		exit 1; \
+	fi
 	mkdir -p vendor
 	ln -sfn "$(TRANSCRIBE_CPP)" vendor/transcribe.cpp
 	ln -sfn "$(TRANSCRIBE_CPP)/bindings/swift" vendor/transcribe-cpp
@@ -22,11 +36,11 @@ native: vendor
 $(XCFRAMEWORK):
 	$(MAKE) native
 
-app: vendor $(XCFRAMEWORK)
+app:
 	swift build $(SWIFT_FLAGS) --product VoiceInputMac
-	./scripts/bundle_app.sh .build/release/VoiceInputMac "$(APP)"
+	TRANSCRIBE_XCFRAMEWORK_PATH="$(BUNDLE_XCFRAMEWORK)" ./scripts/bundle_app.sh .build/release/VoiceInputMac "$(APP)"
 
-test: vendor $(XCFRAMEWORK)
+test:
 	swift test
 
 run: app

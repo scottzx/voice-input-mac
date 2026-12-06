@@ -36,7 +36,7 @@ if [[ "$BUNDLE_MODEL" == "1" ]]; then
         MODEL_SRC="$HOME/.1agents/models/$MODEL_NAME"
     fi
     if [[ -z "$MODEL_SRC" || ! -f "$MODEL_SRC" ]]; then
-        MODEL_SRC="$ROOT/../../1agents_app/reference_repo/transcribe.cpp/models/$MODEL_NAME"
+        MODEL_SRC="$ROOT/../../_archive/1agents_app/reference_repo/transcribe.cpp/models/$MODEL_NAME"
     fi
 
     if [[ -f "$MODEL_SRC" ]]; then

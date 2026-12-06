@@ -76,8 +76,9 @@ public enum ModelLocator {
         let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         return [
             here.appendingPathComponent("vendor/transcribe.cpp"),
-            here.appendingPathComponent("../../1agents_app/reference_repo/transcribe.cpp"),
-            home.appendingPathComponent("Documents/01-开发项目/1agents/1agents_app/reference_repo/transcribe.cpp"),
+            here.appendingPathComponent("../../_archive/1agents_app/reference_repo/transcribe.cpp"),
+            home.appendingPathComponent("Documents/01-开发项目/1agents/_archive/1agents_app/reference_repo/transcribe.cpp"),
+            home.appendingPathComponent("Documents/01-开发项目/一芥产品/voice_type/transcribe.cpp"),
         ]
     }
 }
