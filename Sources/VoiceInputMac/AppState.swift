@@ -38,6 +38,10 @@ final class AppState: ObservableObject {
     @Published private(set) var availableModels: [String] = []
     @Published private(set) var isFetchingModels = false
     @Published private(set) var isPolishing = false
+    @Published private(set) var localPolishModels: [URL] = []
+    @Published private(set) var detectedLlamaServerPath: String?
+    @Published private(set) var localLLMStatus = LocalLLMServer.Status(isRunning: false, modelPath: nil, port: nil)
+    @Published private(set) var isPreparingLocalLLM = false
     @Published private(set) var listenMode: ListenMode = .off
     @Published var recordingKeyChoice: RecordingKeyChoice = .fn
 
@@ -78,6 +82,7 @@ final class AppState: ObservableObject {
     private let inserter = TextInserter()
     private let pipeline = AudioPipeline()
     private let polisher = TextPolisher()
+    private let localLLMServer = LocalLLMServer()
     private let transcribeQueue = DispatchQueue(label: "voice.input.transcribe", qos: .userInitiated)
     private var lastPasted = ""
     private var stopRequested = false
@@ -147,6 +152,7 @@ final class AppState: ObservableObject {
         refreshPermissions()
         pipeline.setSensitivity(Float(sensitivity))
         locateModel()
+        refreshLocalLLMResources()
         refreshInputDevices()
         capture.onConfigurationChange = { [weak self] in
             Task { @MainActor in self?.handleInputDevicesChanged() }
@@ -157,16 +163,31 @@ final class AppState: ObservableObject {
     }
 
     func updatePolisherConfig(_ config: PolisherConfig) {
+        let currentLocalStatus = localLLMServer.status
+        let stopsManagedServer = polisherConfig.mode != .local
+            || config.mode != .local
+            || polisherConfig.localModelPath != config.localModelPath
+            || polisherConfig.llamaServerPath != config.llamaServerPath
+            || (currentLocalStatus.isRunning
+                && polisherConfig.localPort != config.localPort
+                && currentLocalStatus.port != config.localPort)
+        if stopsManagedServer, localLLMServer.status.isRunning {
+            localLLMServer.stop()
+            localLLMStatus = localLLMServer.status
+        }
         polisherConfig = config
         polisher.config = config
         if let data = try? JSONEncoder().encode(config) {
             UserDefaults.standard.set(data, forKey: Self.polisherKey)
         }
+        if config.mode == .local {
+            refreshLocalLLMResources()
+        }
     }
 
     func fetchAvailableModels() {
-        guard polisherConfig.isConfigured else {
-            errorMessage = "请先填写 Base URL 和 API Key"
+        guard polisherConfig.mode == .remote, polisherConfig.isConfigured else {
+            errorMessage = "请先启用远端整理并填写 Base URL 和模型名"
             return
         }
         guard !isFetchingModels else { return }
@@ -201,6 +222,106 @@ final class AppState: ObservableObject {
     var isSharedModel: Bool {
         guard let modelPath else { return false }
         return modelPath.contains(".transcribe_models")
+    }
+
+    func refreshLocalLLMResources() {
+        localPolishModels = LocalModelCatalog.discover()
+        if polisherConfig.llamaServerPath.isEmpty {
+            detectedLlamaServerPath = LlamaServerLocator.locate()?.path
+        } else {
+            detectedLlamaServerPath = polisherConfig.llamaServerPath
+        }
+        localLLMStatus = localLLMServer.status
+        if polisherConfig.mode == .local,
+           polisherConfig.localModelPath.isEmpty,
+           let first = localPolishModels.first {
+            var updated = polisherConfig
+            updated.localModelPath = first.path
+            updatePolisherConfig(updated)
+        }
+    }
+
+    func startLocalLLM() {
+        guard polisherConfig.mode == .local, !isPreparingLocalLLM else { return }
+        errorMessage = nil
+        Task {
+            await ensureLocalLLMReady(showProgress: true)
+        }
+    }
+
+    func stopLocalLLM() {
+        localLLMServer.stop()
+        localLLMStatus = localLLMServer.status
+        statusLine = localLLMStatus.description
+    }
+
+    func chooseLocalPolishModel() {
+        let panel = NSOpenPanel()
+        panel.title = "选择本地润色模型"
+        panel.prompt = "使用"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "gguf") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard LocalModelCatalog.isPolishModel(url) else {
+            errorMessage = "这个文件不是可用的 GGUF 润色模型（ASR 模型如 SenseVoice 会被排除）。"
+            return
+        }
+        var updated = polisherConfig
+        updated.localModelPath = url.standardizedFileURL.path
+        updatePolisherConfig(updated)
+    }
+
+    func chooseLlamaServer() {
+        let panel = NSOpenPanel()
+        panel.title = "选择 llama-server"
+        panel.prompt = "使用"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard LlamaServerLocator.isExecutable(url) else {
+            errorMessage = "这个文件不是可执行的 llama-server。"
+            return
+        }
+        var updated = polisherConfig
+        updated.llamaServerPath = url.standardizedFileURL.path
+        updatePolisherConfig(updated)
+    }
+
+    private func ensureLocalLLMReady(showProgress: Bool = false) async {
+        guard polisherConfig.mode == .local else { return }
+        guard polisherConfig.isConfigured else {
+            errorMessage = "请选择本地 GGUF 润色模型并设置有效端口。"
+            return
+        }
+        guard !isPreparingLocalLLM else { return }
+        isPreparingLocalLLM = true
+        defer { isPreparingLocalLLM = false }
+        if showProgress {
+            statusLine = "正在启动本地模型…"
+        }
+        errorMessage = nil
+        do {
+            let actualPort = try await localLLMServer.ensureRunning(
+                modelPath: polisherConfig.localModelPath,
+                port: polisherConfig.localPort,
+                executablePath: polisherConfig.llamaServerPath
+            )
+            if actualPort != polisherConfig.localPort {
+                var updated = polisherConfig
+                updated.localPort = actualPort
+                updatePolisherConfig(updated)
+            }
+            localLLMStatus = localLLMServer.status
+            refreshLocalLLMResources()
+            if showProgress { statusLine = localLLMStatus.description }
+        } catch {
+            localLLMStatus = localLLMServer.status
+            errorMessage = error.localizedDescription
+            if showProgress { statusLine = "本地模型启动失败" }
+        }
     }
 
     func locateModel() {
@@ -543,9 +664,19 @@ final class AppState: ObservableObject {
         polishSession += 1
         let session = polishSession
         isPolishing = true
-        statusLine = "整理中…"
+        statusLine = polisherConfig.mode == .local ? "准备本地模型…" : "整理中…"
         Task {
+            if polisherConfig.mode == .local {
+                await ensureLocalLLMReady()
+                guard localLLMServer.status.isRunning else {
+                    isPolishing = false
+                    statusLine = "本地模型启动失败"
+                    return
+                }
+            }
+            guard self.polishSession == session else { return }
             do {
+                statusLine = "整理中…"
                 let polished = try await polisher.polish(input)
                 await MainActor.run {
                     guard self.polishSession == session else { return }
@@ -612,6 +743,8 @@ final class AppState: ObservableObject {
     func quit() {
         inputWatcher.stop()
         stopListening()
+        localLLMServer.stop()
+        localLLMStatus = localLLMServer.status
         transcriber.unload()
         NSApp.terminate(nil)
     }

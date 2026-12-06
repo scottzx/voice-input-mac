@@ -48,35 +48,97 @@ struct SettingsView: View {
             }
             Section("整理") {
                 Toggle("启用大模型整理", isOn: polisherBinding.enabled)
-                TextField("Base URL", text: polisherBinding.baseURL)
-                    .textFieldStyle(.roundedBorder)
-                SecureField("API Key", text: polisherBinding.apiKey)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    TextField("模型名", text: polisherBinding.model)
-                        .textFieldStyle(.roundedBorder)
-                    Button(state.isFetchingModels ? "获取中…" : "刷新模型") {
-                        state.fetchAvailableModels()
-                    }
-                    .disabled(state.isFetchingModels || state.polisherConfig.baseURL.isEmpty || state.polisherConfig.apiKey.isEmpty)
+                Picker("整理模式", selection: polisherBinding.mode) {
+                    Text("远端 / OpenAI 兼容").tag(PolisherMode.remote)
+                    Text("本地离线 GGUF").tag(PolisherMode.local)
                 }
-                if !state.availableModels.isEmpty {
-                    Picker("选择模型", selection: polisherBinding.model) {
-                        Text("（手动输入）").tag("")
-                        ForEach(state.availableModels, id: \.self) { id in
-                            Text(id).tag(id)
+                .pickerStyle(.segmented)
+
+                if state.polisherConfig.mode == .remote {
+                    TextField("Base URL", text: polisherBinding.baseURL)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("API Key（本地服务可留空）", text: polisherBinding.apiKey)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        TextField("模型名", text: polisherBinding.model)
+                            .textFieldStyle(.roundedBorder)
+                        Button(state.isFetchingModels ? "获取中…" : "刷新模型") {
+                            state.fetchAvailableModels()
+                        }
+                        .disabled(state.isFetchingModels || state.polisherConfig.baseURL.isEmpty)
+                    }
+                    if !state.availableModels.isEmpty {
+                        Picker("选择模型", selection: polisherBinding.model) {
+                            Text("（手动输入）").tag("")
+                            ForEach(state.availableModels, id: \.self) { id in
+                                Text(id).tag(id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    DisclosureGroup("系统提示词") {
+                        TextEditor(text: polisherBinding.systemPrompt)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(minHeight: 90)
+                    }
+                    Text("兼容 OpenAI Chat Completions 接口的任意服务都能用，例如 OpenAI / DeepSeek / Moonshot / 自建网关 / 本地 Ollama 或 llama-server。本地兼容端点无需填写 API Key。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    LabeledContent(
+                        "llama-server",
+                        value: state.detectedLlamaServerPath ?? "未检测到"
+                    )
+                    .font(.caption)
+                    HStack {
+                        Button("选择 llama-server…") {
+                            state.chooseLlamaServer()
+                        }
+                        Button("重新扫描") {
+                            state.refreshLocalLLMResources()
+                        }
+                    }
+                    Picker("润色模型", selection: polisherBinding.localModelPath) {
+                        Text("（选择本地 GGUF）").tag("")
+                        ForEach(state.localPolishModels, id: \.path) { url in
+                            Text(url.lastPathComponent).tag(url.path)
+                        }
+                        if !state.polisherConfig.localModelPath.isEmpty,
+                           !state.localPolishModels.contains(where: { $0.path == state.polisherConfig.localModelPath }) {
+                            Text(URL(fileURLWithPath: state.polisherConfig.localModelPath).lastPathComponent + "（自定义）")
+                                .tag(state.polisherConfig.localModelPath)
                         }
                     }
                     .pickerStyle(.menu)
-                }
-                DisclosureGroup("系统提示词") {
-                    TextEditor(text: polisherBinding.systemPrompt)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(minHeight: 90)
-                }
-                Text("兼容 OpenAI Chat Completions 接口的任意服务都能用，例如 OpenAI / DeepSeek / Moonshot / 自建网关 / 本地 Ollama（配 OpenAI 兼容入口）。填好 Base URL 和 API Key 后点「刷新模型」会请求服务的 /models 列表。")
+                    Button("选择本地 GGUF…") {
+                        state.chooseLocalPolishModel()
+                    }
+                    if state.localPolishModels.isEmpty {
+                        Text("未在常用目录发现润色 GGUF。可选择 ~/.transcribe_models 中的非 ASR 模型。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    TextField("本地端口", value: polisherBinding.localPort, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                    LabeledContent(
+                        "服务状态",
+                        value: state.isPreparingLocalLLM ? "启动中…" : state.localLLMStatus.description
+                    )
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    HStack {
+                        Button("启动本地服务") {
+                            state.startLocalLLM()
+                        }
+                        .disabled(state.isPreparingLocalLLM || state.localLLMStatus.isRunning)
+                        Button("停止本地服务") {
+                            state.stopLocalLLM()
+                        }
+                        .disabled(!state.localLLMStatus.isRunning && !state.isPreparingLocalLLM)
+                    }
+                    Text("本地模式完全离线，整理时自动按需启动 llama-server。服务使用 <text> 标签与 few-shot 防止小模型回答、执行口述指令或受提示词注入影响。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("模型") {
                 if let path = state.modelPath {
@@ -139,10 +201,11 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 580)
+        .frame(width: 480, height: 650)
         .onAppear {
             state.refreshPermissions()
             state.refreshInputDevices()
+            state.refreshLocalLLMResources()
         }
     }
 
