@@ -77,6 +77,7 @@ final class AppState: ObservableObject {
 
     let recordingHotkey = HotkeyMonitor()
     let polishHotkey = HotkeyMonitor()
+    let screenshots = ScreenshotCoordinator()
     private let capture = AudioCapture()
     private let transcriber = Transcriber()
     private let inserter = TextInserter()
@@ -149,6 +150,11 @@ final class AppState: ObservableObject {
             Task { @MainActor in self?.polishSelection() }
         }
         polishHotkey.register(.rightOption)
+        screenshots.onStatus = { [weak self] text in
+            guard let self, self.phase == .idle, self.listenMode == .off else { return }
+            self.statusLine = text
+        }
+        screenshots.bootstrap()
         refreshPermissions()
         pipeline.setSensitivity(Float(sensitivity))
         locateModel()

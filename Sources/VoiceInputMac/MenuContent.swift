@@ -24,6 +24,7 @@ struct MenuContent: View {
             Text("单击或双击右 ⌥ 让大模型整理选中的文字")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            screenshotRows
             Divider()
             Text("麦克风")
             Button(menuCheck(state.selectedInputUID.isEmpty) + "系统默认") {
@@ -64,6 +65,21 @@ struct MenuContent: View {
         }
         .padding(.vertical, 4)
         .onAppear { state.refreshInputDevices() }
+    }
+
+    /// Quick region screenshot. Additive block so it stays separate from the dictation rows.
+    @ViewBuilder
+    private var screenshotRows: some View {
+        Button("快速截图 (⌃A)") {
+            state.screenshots.start()
+        }
+        Toggle("启用 ⌃A 快捷键", isOn: Binding(
+            get: { state.screenshots.enabled },
+            set: { state.screenshots.setEnabled($0) }
+        ))
+        Text("框选后 ⏎ / ⌘C / C 复制，S / ⌘S 存到桌面，⇧⌘S 另存为，Esc 取消")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 
     private var statusRow: some View {

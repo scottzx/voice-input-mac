@@ -46,6 +46,7 @@ struct SettingsView: View {
                     Text("灵敏")
                 }
             }
+            ScreenshotSettingsSection(model: state.screenshots)
             Section("整理") {
                 Toggle("启用大模型整理", isOn: polisherBinding.enabled)
                 Picker("整理模式", selection: polisherBinding.mode) {
@@ -214,5 +215,45 @@ struct SettingsView: View {
             get: { state.polisherConfig },
             set: { state.updatePolisherConfig($0) }
         )
+    }
+}
+
+/// Screenshot settings live in their own view so `ScreenshotCoordinator`'s own
+/// `@Published` values are observed, and so the block merges without touching the
+/// dictation/polish sections.
+private struct ScreenshotSettingsSection: View {
+    @ObservedObject var model: ScreenshotCoordinator
+
+    var body: some View {
+        Section("截图") {
+            Toggle("启用 ⌃A 快速截图", isOn: Binding(
+                get: { model.enabled },
+                set: { model.setEnabled($0) }
+            ))
+            Button("快速截图 (⌃A)") {
+                model.start()
+            }
+            LabeledContent("屏幕录制", value: model.screenRecordingGranted ? "已授权" : "未授权")
+            HStack {
+                Button("授予屏幕录制权限…") {
+                    model.requestScreenRecording(openSettings: true)
+                }
+                Button("打开系统设置") {
+                    ScreenCaptureAccess.openSettings()
+                }
+                .opacity(model.screenRecordingGranted ? 0.5 : 1)
+            }
+            Text("按下 ⌃A 后拖拽框选，实时显示像素尺寸；松手后可拖动或缩放选区。功能键：⏎ / ⌘C / C 复制到剪贴板，S / ⌘S 直接保存到 \(ScreenshotNaming.displayPath(ScreenshotDestination.directory()))（文件名 Screenshot-YYYYMMDD-HHmmss.png），⇧⌘S 或「另存为…」自选位置，Esc 取消。多显示器与 Retina 原生分辨率裁剪均已支持。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if model.enabled && !model.hotkeyRegistered {
+                Text("⌃A 注册失败：可能被其它 App 占用。可先点上面的「快速截图」，或在菜单里触发。")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .onAppear {
+            model.refreshPermission()
+        }
     }
 }
