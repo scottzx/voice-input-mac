@@ -50,5 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         AppState.shared.stopListening()
+        AppState.shared.stopLocalLLM()
     }
 }
