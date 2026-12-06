@@ -49,6 +49,8 @@ struct SettingsView: View {
             ScreenshotSettingsSection(model: state.screenshots)
             Section("整理") {
                 Toggle("启用大模型整理", isOn: polisherBinding.enabled)
+                Toggle("听写后自动口语整理（≥\(TextPolisher.autoPolishMinChars)字）", isOn: polisherBinding.autoPolishDictation)
+                    .disabled(!state.polisherConfig.enabled)
                 Picker("整理模式", selection: polisherBinding.mode) {
                     Text("远端 / OpenAI 兼容").tag(PolisherMode.remote)
                     Text("本地离线 GGUF").tag(PolisherMode.local)
@@ -121,6 +123,12 @@ struct SettingsView: View {
                     }
                     TextField("本地端口", value: polisherBinding.localPort, format: .number)
                         .textFieldStyle(.roundedBorder)
+                    Picker("提示词模板", selection: polisherBinding.localPromptStyle) {
+                        ForEach(PolisherLocalPromptStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.menu)
                     LabeledContent(
                         "服务状态",
                         value: state.isPreparingLocalLLM ? "启动中…" : state.localLLMStatus.description
@@ -136,7 +144,39 @@ struct SettingsView: View {
                         }
                         .disabled(!state.localLLMStatus.isRunning && !state.isPreparingLocalLLM)
                     }
-                    Text("本地模式完全离线，整理时自动按需启动 llama-server。服务使用 <text> 标签与 few-shot 防止小模型回答、执行口述指令或受提示词注入影响。")
+                    Text("自动识别模式检测到 Qwen3-style 模型时会自动关闭思考模式（temp=0.0）并启用 [口语整理] 模板与 3 条安全护栏；其它模型继续沿用 <text> 防注入模板。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                DisclosureGroup("个人热词纠错表（\(HotwordDictionary.parse(state.polisherConfig.hotwordsText).count) 条）") {
+                    TextEditor(text: polisherBinding.hotwordsText)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 72)
+                    Text("每行一条：错词 => 正确词（如 元购工场 => 原构工场、克劳德 => Claude），按最长优先确定性替换。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("本地采集手动纠偏数据", isOn: polisherBinding.collectCorrections)
+                if state.polisherConfig.collectCorrections || state.correctionCount > 0 {
+                    HStack {
+                        Text("已采集 \(state.correctionCount) 条")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("查看文件") {
+                            state.revealCorrectionsFile()
+                        }
+                        Button("导出训练对") {
+                            state.exportCorrectionsForTraining()
+                        }
+                        .disabled(state.correctionCount == 0)
+                    }
+                    if !state.suggestedHotwords.isEmpty {
+                        Button("一键加入 \(state.suggestedHotwords.count) 条高频纠偏热词") {
+                            state.applySuggestedHotwords()
+                        }
+                    }
+                    Text("仅在非密码框内短暂观察上屏后 10 秒的小幅修改（≤35%），纯本地落盘，便于后续增量微调。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

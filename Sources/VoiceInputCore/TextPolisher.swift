@@ -7,6 +7,22 @@ public enum PolisherMode: String, Codable, CaseIterable, Identifiable, Sendable 
     public var id: String { rawValue }
 }
 
+public enum PolisherLocalPromptStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto
+    case personalStyle
+    case genericFewShot
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "自动识别（推荐）"
+        case .personalStyle: return "个人风格微调（Qwen3 口语整理）"
+        case .genericFewShot: return "通用防注入模板（<text>）"
+        }
+    }
+}
+
 /// Configuration for the LLM-backed text polisher. Persisted via `UserDefaults` from `AppState`.
 /// New fields decode with defaults so JSON written by older app versions remains valid.
 public struct PolisherConfig: Codable, Equatable, Sendable {
@@ -19,6 +35,10 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
     public var localModelPath: String
     public var localPort: Int
     public var llamaServerPath: String
+    public var localPromptStyle: PolisherLocalPromptStyle
+    public var autoPolishDictation: Bool
+    public var hotwordsText: String
+    public var collectCorrections: Bool
 
     public init(
         enabled: Bool = false,
@@ -29,7 +49,11 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         mode: PolisherMode = .remote,
         localModelPath: String = "",
         localPort: Int = 18080,
-        llamaServerPath: String = ""
+        llamaServerPath: String = "",
+        localPromptStyle: PolisherLocalPromptStyle = .auto,
+        autoPolishDictation: Bool = false,
+        hotwordsText: String = "",
+        collectCorrections: Bool = false
     ) {
         self.enabled = enabled
         self.baseURL = baseURL
@@ -40,11 +64,16 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         self.localModelPath = localModelPath
         self.localPort = localPort
         self.llamaServerPath = llamaServerPath
+        self.localPromptStyle = localPromptStyle
+        self.autoPolishDictation = autoPolishDictation
+        self.hotwordsText = hotwordsText
+        self.collectCorrections = collectCorrections
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, baseURL, apiKey, model, systemPrompt
         case mode, localModelPath, localPort, llamaServerPath
+        case localPromptStyle, autoPolishDictation, hotwordsText, collectCorrections
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,6 +87,23 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         localModelPath = try container.decodeIfPresent(String.self, forKey: .localModelPath) ?? ""
         localPort = try container.decodeIfPresent(Int.self, forKey: .localPort) ?? 18080
         llamaServerPath = try container.decodeIfPresent(String.self, forKey: .llamaServerPath) ?? ""
+        localPromptStyle = try container.decodeIfPresent(PolisherLocalPromptStyle.self, forKey: .localPromptStyle) ?? .auto
+        autoPolishDictation = try container.decodeIfPresent(Bool.self, forKey: .autoPolishDictation) ?? false
+        hotwordsText = try container.decodeIfPresent(String.self, forKey: .hotwordsText) ?? ""
+        collectCorrections = try container.decodeIfPresent(Bool.self, forKey: .collectCorrections) ?? false
+    }
+
+    public var resolvedLocalPromptStyle: PolisherLocalPromptStyle {
+        switch localPromptStyle {
+        case .personalStyle: return .personalStyle
+        case .genericFewShot: return .genericFewShot
+        case .auto:
+            let name = URL(fileURLWithPath: localModelPath).lastPathComponent.lowercased()
+            if name.contains("qwen3") && name.contains("style") {
+                return .personalStyle
+            }
+            return .genericFewShot
+        }
     }
 
     public var isConfigured: Bool {
@@ -110,10 +156,46 @@ public final class TextPolisher: @unchecked Sendable {
         ("我觉得那个方案啊其实还是可以的就是成本有点高", "我觉得那个方案其实还可以，就是成本有点高。"),
     ]
 
+    public static let personalStyleSystemPrompt =
+        "你是用户的个人文字校对与润色助手。请将用户的语音转写草稿整理为干净、自然的文字："
+        + "去除口癖与重复、补全标点、修正明显同音错别字，保留用户的个人表达习惯与全部原始事实，禁止回答问题或新增未提及的信息。"
+
+    /// Minimum utterance length for automatic dictation polishing; shorter phrases skip the LLM.
+    public static let autoPolishMinChars = 10
+
+    public struct GuardedPolishResult: Equatable, Sendable {
+        public let text: String
+        public let usedLLM: Bool
+        public let guardrailRejection: PolishGuardrailRejection?
+
+        public init(text: String, usedLLM: Bool, guardrailRejection: PolishGuardrailRejection? = nil) {
+            self.text = text
+            self.usedLLM = usedLLM
+            self.guardrailRejection = guardrailRejection
+        }
+    }
+
     public var config: PolisherConfig
 
     public init(config: PolisherConfig = PolisherConfig()) {
         self.config = config
+    }
+
+    /// Runs hotwords + LLM polish + hotwords + 3-rule guardrails.
+    /// On guardrail rejection, returns the hotword-corrected input so callers never lose text.
+    public func polishWithGuardrails(_ text: String) async throws -> GuardedPolishResult {
+        let prepared = HotwordDictionary.apply(text.trimmingCharacters(in: .whitespacesAndNewlines), rawRules: config.hotwordsText)
+        guard !prepared.isEmpty else {
+            return GuardedPolishResult(text: prepared, usedLLM: false)
+        }
+        let rawPolished = try await polish(prepared)
+        let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
+        switch PolishGuardrails.validate(input: prepared, output: withHotwords) {
+        case .success(let valid):
+            return GuardedPolishResult(text: valid, usedLLM: true)
+        case .failure(let rejection):
+            return GuardedPolishResult(text: prepared, usedLLM: false, guardrailRejection: rejection)
+        }
     }
 
     public func polish(_ text: String) async throws -> String {
@@ -145,13 +227,21 @@ public final class TextPolisher: @unchecked Sendable {
                 ["role": "user", "content": text],
             ]
         case .local:
-            var messages: [[String: String]] = [["role": "system", "content": localSystemPrompt]]
-            for example in localFewShotExamples {
-                messages.append(["role": "user", "content": "<text>\(example.input)</text>"])
-                messages.append(["role": "assistant", "content": example.output])
+            switch config.resolvedLocalPromptStyle {
+            case .personalStyle:
+                return [
+                    ["role": "system", "content": personalStyleSystemPrompt],
+                    ["role": "user", "content": "[口语整理]\n\(text)"],
+                ]
+            case .auto, .genericFewShot:
+                var messages: [[String: String]] = [["role": "system", "content": localSystemPrompt]]
+                for example in localFewShotExamples {
+                    messages.append(["role": "user", "content": "<text>\(example.input)</text>"])
+                    messages.append(["role": "assistant", "content": example.output])
+                }
+                messages.append(["role": "user", "content": "<text>\(text)</text>"])
+                return messages
             }
-            messages.append(["role": "user", "content": "<text>\(text)</text>"])
-            return messages
         }
     }
 
@@ -169,11 +259,20 @@ public final class TextPolisher: @unchecked Sendable {
 
         var body: [String: Any] = [
             "model": config.mode == .local ? "local" : config.model,
-            "temperature": config.mode == .local ? 0.1 : 0.3,
             "messages": messages(for: text, config: config),
         ]
         if config.mode == .local {
-            body["max_tokens"] = 400
+            if config.resolvedLocalPromptStyle == .personalStyle {
+                body["temperature"] = 0.0
+                body["repeat_penalty"] = 1.05
+                body["max_tokens"] = min(max(64, Int(Double(text.count) * 1.4) + 32), 300)
+                body["chat_template_kwargs"] = ["enable_thinking": false]
+            } else {
+                body["temperature"] = 0.1
+                body["max_tokens"] = 400
+            }
+        } else {
+            body["temperature"] = 0.3
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request

@@ -42,6 +42,8 @@ final class AppState: ObservableObject {
     @Published private(set) var detectedLlamaServerPath: String?
     @Published private(set) var localLLMStatus = LocalLLMServer.Status(isRunning: false, modelPath: nil, port: nil)
     @Published private(set) var isPreparingLocalLLM = false
+    @Published private(set) var correctionCount = 0
+    @Published private(set) var suggestedHotwords: [HotwordRule] = []
     @Published private(set) var listenMode: ListenMode = .off
     @Published var recordingKeyChoice: RecordingKeyChoice = .fn
 
@@ -84,6 +86,11 @@ final class AppState: ObservableObject {
     private let pipeline = AudioPipeline()
     private let polisher = TextPolisher()
     private let localLLMServer = LocalLLMServer()
+    private let correctionCollector = CorrectionCollector()
+    private var observationBaselineWork: DispatchWorkItem?
+    private var observationFollowUpWork: DispatchWorkItem?
+    private var localLLMPrepareTask: Task<Void, Never>?
+    private var utteranceDeliveryChain: Task<Void, Never>?
     private let transcribeQueue = DispatchQueue(label: "voice.input.transcribe", qos: .userInitiated)
     private var lastPasted = ""
     private var stopRequested = false
@@ -159,6 +166,7 @@ final class AppState: ObservableObject {
         pipeline.setSensitivity(Float(sensitivity))
         locateModel()
         refreshLocalLLMResources()
+        refreshCorrectionStats()
         refreshInputDevices()
         capture.onConfigurationChange = { [weak self] in
             Task { @MainActor in self?.handleInputDevicesChanged() }
@@ -189,6 +197,116 @@ final class AppState: ObservableObject {
         if config.mode == .local {
             refreshLocalLLMResources()
         }
+        refreshCorrectionStats()
+    }
+
+    func refreshCorrectionStats() {
+        let records = correctionCollector.loadAll()
+        correctionCount = records.count
+        let existing = HotwordDictionary.parse(polisherConfig.hotwordsText)
+        suggestedHotwords = CorrectionCollector.suggestedHotwords(
+            from: records,
+            minOccurrences: 2,
+            existingRules: existing
+        )
+    }
+
+    func applySuggestedHotwords() {
+        guard !suggestedHotwords.isEmpty else { return }
+        let addedCount = suggestedHotwords.count
+        var rules = HotwordDictionary.parse(polisherConfig.hotwordsText)
+        rules.append(contentsOf: suggestedHotwords)
+        var updated = polisherConfig
+        updated.hotwordsText = HotwordDictionary.format(rules)
+        updatePolisherConfig(updated)
+        statusLine = "已加入 \(addedCount) 条推荐热词"
+    }
+
+    func revealCorrectionsFile() {
+        let url = correctionCollector.storeURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
+        }
+    }
+
+    func exportCorrectionsForTraining() {
+        let records = correctionCollector.loadAll()
+        guard !records.isEmpty else {
+            statusLine = "暂无可导出的纠偏记录"
+            return
+        }
+        let jsonl = CorrectionCollector.formatChatMLJSONL(records: records)
+        let exportURL = correctionCollector.storeURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("corrections_chatml.jsonl")
+        do {
+            try jsonl.write(to: exportURL, atomically: true, encoding: .utf8)
+            NSWorkspace.shared.activateFileViewerSelecting([exportURL])
+            statusLine = "已导出 \(records.count) 条纠偏训练对"
+        } catch {
+            errorMessage = "导出纠偏数据失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func cancelCorrectionObservation() {
+        observationBaselineWork?.cancel()
+        observationBaselineWork = nil
+        observationFollowUpWork?.cancel()
+        observationFollowUpWork = nil
+    }
+
+    private func scheduleCorrectionObservation(rawASR: String, modelOut: String, source: String) {
+        cancelCorrectionObservation()
+        guard polisherConfig.collectCorrections, inserter.isTrusted else { return }
+        let trimmedOut = modelOut.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedOut.count >= 4 else { return }
+
+        let baselineWork = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard let baseline = self.inserter.readFocusedFieldSnapshot(),
+                  !baseline.isSecure,
+                  let range = baseline.value.range(of: trimmedOut, options: .backwards) else {
+                return
+            }
+            let prefixStart = baseline.value.index(range.lowerBound, offsetBy: -12, limitedBy: baseline.value.startIndex) ?? baseline.value.startIndex
+            let suffixEnd = baseline.value.index(range.upperBound, offsetBy: 12, limitedBy: baseline.value.endIndex) ?? baseline.value.endIndex
+            let anchorPrefix = String(baseline.value[prefixStart..<range.lowerBound])
+            let anchorSuffix = String(baseline.value[range.upperBound..<suffixEnd])
+            let expectedBundle = baseline.bundleIdentifier
+
+            let followUpWork = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                guard let after = self.inserter.readFocusedFieldSnapshot(),
+                      !after.isSecure,
+                      after.bundleIdentifier == expectedBundle else {
+                    return
+                }
+                guard let edited = CorrectionCollector.extractEditedSegment(
+                    fullText: after.value,
+                    anchorPrefix: anchorPrefix,
+                    anchorSuffix: anchorSuffix,
+                    originalLength: trimmedOut.count
+                ) else {
+                    return
+                }
+                if self.correctionCollector.recordIfCorrection(
+                    rawASR: rawASR,
+                    modelOut: trimmedOut,
+                    userFinal: edited,
+                    source: source
+                ) != nil {
+                    self.refreshCorrectionStats()
+                }
+            }
+            self.observationFollowUpWork = followUpWork
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10.0, execute: followUpWork)
+        }
+        observationBaselineWork = baselineWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: baselineWork)
     }
 
     func fetchAvailableModels() {
@@ -297,37 +415,48 @@ final class AppState: ObservableObject {
     }
 
     private func ensureLocalLLMReady(showProgress: Bool = false) async {
+        if let existing = localLLMPrepareTask {
+            await existing.value
+            return
+        }
         guard polisherConfig.mode == .local else { return }
         guard polisherConfig.isConfigured else {
             errorMessage = "请选择本地 GGUF 润色模型并设置有效端口。"
             return
         }
-        guard !isPreparingLocalLLM else { return }
-        isPreparingLocalLLM = true
-        defer { isPreparingLocalLLM = false }
-        if showProgress {
-            statusLine = "正在启动本地模型…"
-        }
-        errorMessage = nil
-        do {
-            let actualPort = try await localLLMServer.ensureRunning(
-                modelPath: polisherConfig.localModelPath,
-                port: polisherConfig.localPort,
-                executablePath: polisherConfig.llamaServerPath
-            )
-            if actualPort != polisherConfig.localPort {
-                var updated = polisherConfig
-                updated.localPort = actualPort
-                updatePolisherConfig(updated)
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isPreparingLocalLLM = true
+            defer {
+                self.isPreparingLocalLLM = false
+                self.localLLMPrepareTask = nil
             }
-            localLLMStatus = localLLMServer.status
-            refreshLocalLLMResources()
-            if showProgress { statusLine = localLLMStatus.description }
-        } catch {
-            localLLMStatus = localLLMServer.status
-            errorMessage = error.localizedDescription
-            if showProgress { statusLine = "本地模型启动失败" }
+            if showProgress {
+                self.statusLine = "正在启动本地模型…"
+            }
+            self.errorMessage = nil
+            do {
+                let actualPort = try await self.localLLMServer.ensureRunning(
+                    modelPath: self.polisherConfig.localModelPath,
+                    port: self.polisherConfig.localPort,
+                    executablePath: self.polisherConfig.llamaServerPath
+                )
+                if actualPort != self.polisherConfig.localPort {
+                    var updated = self.polisherConfig
+                    updated.localPort = actualPort
+                    self.updatePolisherConfig(updated)
+                }
+                self.localLLMStatus = self.localLLMServer.status
+                self.refreshLocalLLMResources()
+                if showProgress { self.statusLine = self.localLLMStatus.description }
+            } catch {
+                self.localLLMStatus = self.localLLMServer.status
+                self.errorMessage = error.localizedDescription
+                if showProgress { self.statusLine = "本地模型启动失败" }
+            }
         }
+        localLLMPrepareTask = task
+        await task.value
     }
 
     func locateModel() {
@@ -582,6 +711,11 @@ final class AppState: ObservableObject {
         phase = .preparing
         statusLine = "加载模型…"
         refreshPermissions()
+        if polisherConfig.autoPolishDictation && polisherConfig.mode == .local && polisherConfig.isConfigured {
+            Task { [weak self] in
+                await self?.ensureLocalLLMReady()
+            }
+        }
         Task {
             let granted = await AudioCapture.requestMicrophoneAccess()
             micGranted = granted
@@ -651,7 +785,10 @@ final class AppState: ObservableObject {
     func polishSelection() {
         guard !isPolishing else { return }
         guard polisherConfig.isConfigured else {
-            flashPolishFeedback("整理功能未启用，请在设置里启用并填写 API key。", isError: true)
+            let hint = polisherConfig.mode == .local
+                ? "整理功能未就绪，请在设置里启用并选择本地 GGUF 润色模型。"
+                : "整理功能未启用，请在设置里启用并填写 Base URL 与模型名。"
+            flashPolishFeedback(hint, isError: true)
             return
         }
         guard inserter.isTrusted else {
@@ -683,10 +820,14 @@ final class AppState: ObservableObject {
             guard self.polishSession == session else { return }
             do {
                 statusLine = "整理中…"
-                let polished = try await polisher.polish(input)
+                let outcome = try await polisher.polishWithGuardrails(input)
                 await MainActor.run {
                     guard self.polishSession == session else { return }
-                    self.applyPolished(polished, session: session)
+                    if outcome.guardrailRejection != nil {
+                        self.flashPolishFeedback("整理结果未通过安全校验，已保留原稿", isError: false)
+                        return
+                    }
+                    self.applyPolished(outcome.text, rawInput: input, session: session)
                 }
             } catch {
                 await MainActor.run {
@@ -718,7 +859,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func applyPolished(_ polished: String, session: Int) {
+    private func applyPolished(_ polished: String, rawInput: String, session: Int) {
         defer { isPolishing = false }
         guard !polished.isEmpty else {
             flashPolishFeedback("整理结果为空", isError: true)
@@ -730,6 +871,7 @@ final class AppState: ObservableObject {
         // degrades gracefully otherwise.
         if inserter.insert(polished) {
             statusLine = "已整理"
+            scheduleCorrectionObservation(rawASR: rawInput, modelOut: polished, source: "selection_polish")
         } else {
             statusLine = "整理完成但未能写入"
             errorMessage = "整理完成但没找到可写入的位置。"
@@ -747,6 +889,7 @@ final class AppState: ObservableObject {
     }
 
     func quit() {
+        cancelCorrectionObservation()
         inputWatcher.stop()
         stopListening()
         localLLMServer.stop()
@@ -815,24 +958,63 @@ final class AppState: ObservableObject {
     }
 
     private func finishUtterance(_ result: Result<String, Error>) {
-        pendingUtterances = max(0, pendingUtterances - 1)
-        switch result {
-        case .failure(let error):
-            errorMessage = error.localizedDescription
-            statusLine = "识别失败"
-        case .success(let text):
-            if TextCleanup.isUseful(text) {
-                let glue = TextCleanup.glue(previous: lastPasted, incoming: text)
-                let payload = glue + text
-                lastPasted = text
-                lastTranscript = text
-                accessibilityTrusted = inserter.isTrusted
-                let wrote = inserter.insert(payload)
-                if !wrote || !inserter.isTrusted {
-                    errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
+        // Chain every utterance onto a single MainActor FIFO task so a short direct
+        // utterance can never overtake an earlier utterance still awaiting auto-polish.
+        let previous = utteranceDeliveryChain
+        utteranceDeliveryChain = Task { @MainActor [weak self] in
+            if let previous {
+                await previous.value
+            }
+            guard let self else { return }
+            defer {
+                self.pendingUtterances = max(0, self.pendingUtterances - 1)
+                self.restorePhaseAfterUtterance()
+            }
+            switch result {
+            case .failure(let error):
+                self.errorMessage = error.localizedDescription
+                self.statusLine = "识别失败"
+            case .success(let text):
+                guard TextCleanup.isUseful(text) else { return }
+                let fallbackText = HotwordDictionary.apply(text, rawRules: self.polisherConfig.hotwordsText)
+                let shouldAutoPolish = self.polisherConfig.autoPolishDictation
+                    && self.polisherConfig.isConfigured
+                    && fallbackText.count >= TextPolisher.autoPolishMinChars
+
+                if !shouldAutoPolish {
+                    self.commitUtteranceText(fallbackText, rawASR: text, usedLLM: false)
+                    return
+                }
+
+                self.statusLine = "润色中…"
+                if self.polisherConfig.mode == .local && !self.localLLMServer.status.isRunning {
+                    await self.ensureLocalLLMReady()
+                }
+                do {
+                    let outcome = try await self.polisher.polishWithGuardrails(text)
+                    self.commitUtteranceText(outcome.text, rawASR: text, usedLLM: outcome.usedLLM)
+                } catch {
+                    self.commitUtteranceText(fallbackText, rawASR: text, usedLLM: false)
                 }
             }
         }
+    }
+
+    private func commitUtteranceText(_ finalText: String, rawASR: String, usedLLM: Bool) {
+        let glue = TextCleanup.glue(previous: lastPasted, incoming: finalText)
+        let payload = glue + finalText
+        lastPasted = finalText
+        lastTranscript = finalText
+        accessibilityTrusted = inserter.isTrusted
+        let wrote = inserter.insert(payload)
+        if !wrote || !inserter.isTrusted {
+            errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
+        } else if usedLLM {
+            scheduleCorrectionObservation(rawASR: rawASR, modelOut: finalText, source: "dictation_auto")
+        }
+    }
+
+    private func restorePhaseAfterUtterance() {
         if stopRequested && pendingUtterances == 0 {
             phase = .idle
             statusLine = lastTranscript.isEmpty ? "空闲" : lastTranscript

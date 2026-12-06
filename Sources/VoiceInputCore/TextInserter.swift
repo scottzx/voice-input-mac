@@ -123,6 +123,53 @@ public final class TextInserter {
         return true
     }
 
+    public struct FocusedFieldSnapshot: Equatable, Sendable {
+        public let value: String
+        public let isSecure: Bool
+        public let bundleIdentifier: String?
+
+        public init(value: String, isSecure: Bool, bundleIdentifier: String?) {
+            self.value = value
+            self.isSecure = isSecure
+            self.bundleIdentifier = bundleIdentifier
+        }
+    }
+
+    /// Read-only Accessibility snapshot of the currently focused text control for
+    /// short-window correction observation. Never reads secure/password fields.
+    public func readFocusedFieldSnapshot(maxLength: Int = 20_000) -> FocusedFieldSnapshot? {
+        guard isTrusted, let element = focusedElement() else { return nil }
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if isSecureElement(element) {
+            return FocusedFieldSnapshot(value: "", isSecure: true, bundleIdentifier: bundleID)
+        }
+        var valueRef: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(
+            element,
+            kAXValueAttribute as CFString,
+            &valueRef
+        )
+        guard status == .success, let valueRef, let str = valueRef as? String else {
+            return nil
+        }
+        guard str.count <= maxLength else { return nil }
+        return FocusedFieldSnapshot(value: str, isSecure: false, bundleIdentifier: bundleID)
+    }
+
+    private func isSecureElement(_ element: AXUIElement) -> Bool {
+        for attr in [kAXRoleAttribute, kAXSubroleAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, attr as CFString, &ref) == .success,
+               let text = ref as? String {
+                let lower = text.lowercased()
+                if lower.contains("secure") || lower.contains("password") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private func focusedElement() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
