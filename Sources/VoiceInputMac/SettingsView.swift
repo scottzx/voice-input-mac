@@ -129,6 +129,13 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.menu)
+                    Picker("单批上限", selection: polisherBinding.localMaxBatchChars) {
+                        Text("80 字（更稳更快）").tag(80)
+                        Text("120 字（推荐）").tag(120)
+                        Text("180 字").tag(180)
+                        Text("不分批").tag(0)
+                    }
+                    .pickerStyle(.menu)
                     LabeledContent(
                         "服务状态",
                         value: state.isPreparingLocalLLM ? "启动中…" : state.localLLMStatus.description

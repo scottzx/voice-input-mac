@@ -210,4 +210,87 @@ final class PolishEnhancementsTests: XCTestCase {
         XCTAssertEqual(msgs[1]["content"], "[口语整理]\n我们在元购工场做测试")
         XCTAssertEqual(msgs[2]["content"], "我们在原构工场做测试。")
     }
+
+    // MARK: - Local Batch Splitting
+
+    func testLocalMaxBatchCharsDefaultsTo120ForLegacyJSONAndRoundTrips() throws {
+        let legacyJSON = #"{"enabled":true,"mode":"local","localModelPath":"/m.gguf","localPort":18080}"#
+        let decoded = try JSONDecoder().decode(PolisherConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.localMaxBatchChars, 120)
+
+        let custom = PolisherConfig(enabled: true, mode: .local, localModelPath: "/m.gguf", localMaxBatchChars: 80)
+        let data = try JSONEncoder().encode(custom)
+        let roundTrip = try JSONDecoder().decode(PolisherConfig.self, from: data)
+        XCTAssertEqual(roundTrip.localMaxBatchChars, 80)
+
+        let disabled = PolisherConfig(enabled: true, mode: .local, localModelPath: "/m.gguf", localMaxBatchChars: 0)
+        let disabledData = try JSONEncoder().encode(disabled)
+        let disabledRoundTrip = try JSONDecoder().decode(PolisherConfig.self, from: disabledData)
+        XCTAssertEqual(disabledRoundTrip.localMaxBatchChars, 0)
+    }
+
+    func testSplitIntoBatchesPrefersSentenceEndingsWithinLimit() {
+        let text = "第一句话大概二十个字左右用来测试切分效果。第二句话也在上限之内应该和第一句合并！第三句话超出上限之后必须落到下一批处理。"
+        let batches = TextPolisher.splitIntoBatches(text, maxChars: 45)
+        XCTAssertEqual(batches.map(\.text), [
+            "第一句话大概二十个字左右用来测试切分效果。第二句话也在上限之内应该和第一句合并！",
+            "第三句话超出上限之后必须落到下一批处理。",
+        ])
+        XCTAssertTrue(batches.allSatisfy { $0.text.count <= 45 })
+    }
+
+    func testSplitIntoBatchesFallsBackToSoftBreakThenHardCut() {
+        let withComma = "这是一段没有句号但是中间有逗号的长口述内容，后面还有一大截需要被切到下一批里单独润色"
+        let commaBatches = TextPolisher.splitIntoBatches(withComma, maxChars: 25)
+        XCTAssertEqual(commaBatches.map(\.text), [
+            "这是一段没有句号但是中间有逗号的长口述内容，",
+            "后面还有一大截需要被切到下一批里单独润色",
+        ])
+
+        let noPunct = String(repeating: "啊", count: 250)
+        let hardBatches = TextPolisher.splitIntoBatches(noPunct, maxChars: 120)
+        XCTAssertEqual(hardBatches.map(\.text.count), [120, 120, 10])
+        XCTAssertEqual(hardBatches.map(\.text).joined(), noPunct)
+
+        // Disabled (0) keeps entire text in one batch.
+        XCTAssertEqual(TextPolisher.splitIntoBatches(noPunct, maxChars: 0).count, 1)
+    }
+
+    func testSplitIntoBatchesPreservesParagraphNewlines() {
+        let multiPara = "第一段很短。\n\n第二段内容稍微长一点用来测试段落边界。\n第三段收尾。"
+        let batches = TextPolisher.splitIntoBatches(multiPara, maxChars: 80)
+        XCTAssertEqual(batches.count, 3)
+        XCTAssertEqual(batches[0], TextPolisher.PolishBatch(text: "第一段很短。", trailingNewlines: "\n\n"))
+        XCTAssertEqual(batches[1], TextPolisher.PolishBatch(text: "第二段内容稍微长一点用来测试段落边界。", trailingNewlines: "\n"))
+        XCTAssertEqual(batches[2], TextPolisher.PolishBatch(text: "第三段收尾。", trailingNewlines: ""))
+        let rejoined = TextPolisher.joinBatches(batches.map { ($0.text, $0.trailingNewlines) })
+        XCTAssertEqual(rejoined, multiPara)
+    }
+
+    func testPolishWithGuardrailsBatchesAndFallsBackPerChunk() async throws {
+        let config = PolisherConfig(
+            enabled: true,
+            mode: .local,
+            localModelPath: "/models/Qwen3-0.6B-style-ep2.Q4_K_M.gguf",
+            localMaxBatchChars: 35
+        )
+        let polisher = TextPolisher(config: config)
+        let input = "嗯那个今天下午三点在会议室开会讨论发布计划。明天预算一共70万千万不要改错数字。"
+        var seenChunks: [String] = []
+        let outcome = try await polisher.polishWithGuardrails(input) { chunk in
+            seenChunks.append(chunk)
+            if chunk.contains("70") {
+                // Corrupt the number in batch 2 to trigger guardrail rejection only for batch 2.
+                return "明天预算一共80万千万不要改错数字。"
+            }
+            return "今天下午三点在会议室开会讨论发布计划。"
+        }
+
+        XCTAssertEqual(seenChunks.count, 2)
+        XCTAssertTrue(outcome.usedLLM)
+        XCTAssertNil(outcome.guardrailRejection)
+        // Batch 1 is polished; batch 2 falls back to original preserving "70".
+        XCTAssertEqual(outcome.text, "今天下午三点在会议室开会讨论发布计划。明天预算一共70万千万不要改错数字。")
+        XCTAssertEqual(outcome.rawModelOutput, "今天下午三点在会议室开会讨论发布计划。明天预算一共80万千万不要改错数字。")
+    }
 }

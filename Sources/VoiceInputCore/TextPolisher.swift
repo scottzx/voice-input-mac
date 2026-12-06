@@ -40,6 +40,10 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
     public var hotwordsText: String
     public var collectCorrections: Bool
     public var recordPolishTraces: Bool
+    /// Max characters per local LLM polish batch (0 disables splitting; splits prefer sentence endings).
+    public var localMaxBatchChars: Int
+
+    public static let defaultLocalMaxBatchChars = 120
 
     public init(
         enabled: Bool = false,
@@ -55,7 +59,8 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         autoPolishDictation: Bool = false,
         hotwordsText: String = "",
         collectCorrections: Bool = false,
-        recordPolishTraces: Bool = false
+        recordPolishTraces: Bool = false,
+        localMaxBatchChars: Int = PolisherConfig.defaultLocalMaxBatchChars
     ) {
         self.enabled = enabled
         self.baseURL = baseURL
@@ -71,12 +76,14 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         self.hotwordsText = hotwordsText
         self.collectCorrections = collectCorrections
         self.recordPolishTraces = recordPolishTraces
+        self.localMaxBatchChars = max(0, localMaxBatchChars)
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, baseURL, apiKey, model, systemPrompt
         case mode, localModelPath, localPort, llamaServerPath
         case localPromptStyle, autoPolishDictation, hotwordsText, collectCorrections, recordPolishTraces
+        case localMaxBatchChars
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,6 +102,11 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         hotwordsText = try container.decodeIfPresent(String.self, forKey: .hotwordsText) ?? ""
         collectCorrections = try container.decodeIfPresent(Bool.self, forKey: .collectCorrections) ?? false
         recordPolishTraces = try container.decodeIfPresent(Bool.self, forKey: .recordPolishTraces) ?? false
+        localMaxBatchChars = max(
+            0,
+            try container.decodeIfPresent(Int.self, forKey: .localMaxBatchChars)
+                ?? PolisherConfig.defaultLocalMaxBatchChars
+        )
     }
 
     public var resolvedLocalPromptStyle: PolisherLocalPromptStyle {
@@ -192,31 +204,236 @@ public final class TextPolisher: @unchecked Sendable {
         self.config = config
     }
 
+    public struct PolishBatch: Equatable, Sendable {
+        public let text: String
+        public let trailingNewlines: String
+
+        public init(text: String, trailingNewlines: String = "") {
+            self.text = text
+            self.trailingNewlines = trailingNewlines
+        }
+    }
+
+    private static let sentenceEndChars: Set<Character> = ["。", "！", "？", "!", "?", "；", ";"]
+    private static let closingQuoteChars: Set<Character> = ["”", "’", "」", "』", "）", ")", "》", "】"]
+    private static let softBreakChars: Set<Character> = ["，", ",", "、", "：", ":"]
+
+    /// Splits text into local-model batches bounded by `maxChars`, preserving paragraphs and
+    /// breaking preferentially at sentence-ending punctuation (`。！？!?；;`), then soft pauses
+    /// (`，,、：` / whitespace), and finally hard-cutting at `maxChars` when no boundary exists.
+    public static func splitIntoBatches(_ text: String, maxChars: Int) -> [PolishBatch] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        guard maxChars > 0 else {
+            return [PolishBatch(text: trimmed)]
+        }
+        if trimmed.count <= maxChars && !trimmed.contains("\n") {
+            return [PolishBatch(text: trimmed)]
+        }
+
+        let paragraphs = splitParagraphs(trimmed)
+        var batches: [PolishBatch] = []
+        for (idx, paragraph) in paragraphs.enumerated() {
+            let isLastParagraph = idx == paragraphs.count - 1
+            let trailing = isLastParagraph ? "" : paragraph.trailingNewlines
+            let slices = splitParagraph(paragraph.text, maxChars: maxChars)
+            for (sliceIdx, slice) in slices.enumerated() {
+                let sliceTrailing = sliceIdx == slices.count - 1 ? trailing : ""
+                batches.append(PolishBatch(text: slice, trailingNewlines: sliceTrailing))
+            }
+        }
+        return batches
+    }
+
+    static func joinBatches(_ pieces: [(text: String, trailingNewlines: String)]) -> String {
+        var combined = ""
+        var previousPiece = ""
+        var pendingNewlines = ""
+        for item in pieces {
+            guard !item.text.isEmpty else {
+                if !item.trailingNewlines.isEmpty {
+                    pendingNewlines += item.trailingNewlines
+                }
+                continue
+            }
+            if combined.isEmpty {
+                combined = item.text
+            } else if !pendingNewlines.isEmpty {
+                combined += pendingNewlines + item.text
+            } else {
+                combined += TextCleanup.glue(previous: previousPiece, incoming: item.text) + item.text
+            }
+            previousPiece = item.text
+            pendingNewlines = item.trailingNewlines
+        }
+        return combined
+    }
+
+    private static func splitParagraphs(_ text: String) -> [PolishBatch] {
+        var result: [PolishBatch] = []
+        var current = ""
+        var index = text.startIndex
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch == "\n" || ch == "\r" {
+                var newlines = ""
+                while index < text.endIndex && (text[index] == "\n" || text[index] == "\r") {
+                    if text[index] == "\n" {
+                        newlines.append("\n")
+                    }
+                    index = text.index(after: index)
+                }
+                let cleaned = current.trimmingCharacters(in: .whitespaces)
+                if !cleaned.isEmpty {
+                    result.append(PolishBatch(text: cleaned, trailingNewlines: newlines.isEmpty ? "\n" : newlines))
+                }
+                current = ""
+            } else {
+                current.append(ch)
+                index = text.index(after: index)
+            }
+        }
+        let cleaned = current.trimmingCharacters(in: .whitespaces)
+        if !cleaned.isEmpty {
+            result.append(PolishBatch(text: cleaned, trailingNewlines: ""))
+        }
+        return result
+    }
+
+    private static func splitParagraph(_ paragraph: String, maxChars: Int) -> [String] {
+        var remaining = Array(paragraph.trimmingCharacters(in: .whitespaces))
+        guard !remaining.isEmpty else { return [] }
+        if remaining.count <= maxChars {
+            return [String(remaining)]
+        }
+        var chunks: [String] = []
+        while remaining.count > maxChars {
+            let cut = preferredCutIndex(in: remaining, maxChars: maxChars)
+            let piece = String(remaining[0..<cut]).trimmingCharacters(in: .whitespaces)
+            if !piece.isEmpty {
+                chunks.append(piece)
+            }
+            var nextStart = cut
+            while nextStart < remaining.count && remaining[nextStart].isWhitespace {
+                nextStart += 1
+            }
+            remaining = Array(remaining[nextStart...])
+        }
+        let tail = String(remaining).trimmingCharacters(in: .whitespaces)
+        if !tail.isEmpty {
+            chunks.append(tail)
+        }
+        return chunks
+    }
+
+    private static func preferredCutIndex(in chars: [Character], maxChars: Int) -> Int {
+        let limit = min(maxChars, chars.count)
+        // 1. Prefer the last sentence-ending punctuation within `maxChars`.
+        for i in stride(from: limit - 1, through: 0, by: -1) {
+            if sentenceEndChars.contains(chars[i]) {
+                var cut = i + 1
+                while cut < limit && closingQuoteChars.contains(chars[cut]) {
+                    cut += 1
+                }
+                if cut > 0 { return cut }
+            }
+        }
+        // 2. Fall back to clause punctuation or whitespace within `maxChars`.
+        for i in stride(from: limit - 1, through: 0, by: -1) {
+            if softBreakChars.contains(chars[i]) || chars[i].isWhitespace {
+                let cut = i + 1
+                if cut > 0 && String(chars[0..<cut]).trimmingCharacters(in: .whitespaces).isEmpty == false {
+                    return cut
+                }
+            }
+        }
+        // 3. Hard cap at `maxChars` when no natural boundary exists.
+        return limit
+    }
+
     /// Runs hotwords + LLM polish + hotwords + 3-rule guardrails.
-    /// On guardrail rejection, returns the hotword-corrected input so callers never lose text.
+    /// In local mode with `localMaxBatchChars > 0`, splits long text into sentence-aware batches
+    /// so small local models stay within their sweet spot and a single rejected chunk falls back
+    /// locally without discarding other polished batches.
     public func polishWithGuardrails(_ text: String) async throws -> GuardedPolishResult {
+        try await polishWithGuardrails(text) { [self] chunk in
+            try await self.polishSingle(chunk)
+        }
+    }
+
+    func polishWithGuardrails(
+        _ text: String,
+        invoke: (String) async throws -> String
+    ) async throws -> GuardedPolishResult {
         let prepared = HotwordDictionary.apply(text.trimmingCharacters(in: .whitespacesAndNewlines), rawRules: config.hotwordsText)
         guard !prepared.isEmpty else {
             return GuardedPolishResult(text: prepared, usedLLM: false)
         }
-        let rawPolished = try await polish(prepared)
-        let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
-        switch PolishGuardrails.validate(input: prepared, output: withHotwords) {
-        case .success(let valid):
-            return GuardedPolishResult(text: valid, usedLLM: true, rawModelOutput: withHotwords)
-        case .failure(let rejection):
-            return GuardedPolishResult(
-                text: prepared,
-                usedLLM: false,
-                guardrailRejection: rejection,
-                rawModelOutput: withHotwords
-            )
+
+        let batchLimit = config.mode == .local ? config.localMaxBatchChars : 0
+        let batches = Self.splitIntoBatches(prepared, maxChars: batchLimit)
+        if batches.count <= 1 {
+            let rawPolished = try await invoke(prepared)
+            let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
+            switch PolishGuardrails.validate(input: prepared, output: withHotwords) {
+            case .success(let valid):
+                return GuardedPolishResult(text: valid, usedLLM: true, rawModelOutput: withHotwords)
+            case .failure(let rejection):
+                return GuardedPolishResult(
+                    text: prepared,
+                    usedLLM: false,
+                    guardrailRejection: rejection,
+                    rawModelOutput: withHotwords
+                )
+            }
         }
+
+        var finalPieces: [(text: String, trailingNewlines: String)] = []
+        var rawPieces: [(text: String, trailingNewlines: String)] = []
+        var anyAccepted = false
+        var lastRejection: PolishGuardrailRejection?
+
+        for batch in batches {
+            let rawPolished = try await invoke(batch.text)
+            let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
+            rawPieces.append((withHotwords, batch.trailingNewlines))
+            switch PolishGuardrails.validate(input: batch.text, output: withHotwords) {
+            case .success(let valid):
+                anyAccepted = true
+                finalPieces.append((valid, batch.trailingNewlines))
+            case .failure(let rejection):
+                lastRejection = rejection
+                finalPieces.append((batch.text, batch.trailingNewlines))
+            }
+        }
+
+        let combinedFinal = Self.joinBatches(finalPieces)
+        let combinedRaw = Self.joinBatches(rawPieces)
+        return GuardedPolishResult(
+            text: combinedFinal,
+            usedLLM: anyAccepted,
+            guardrailRejection: anyAccepted ? nil : lastRejection,
+            rawModelOutput: combinedRaw
+        )
     }
 
     public func polish(_ text: String) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }
+        let batchLimit = config.mode == .local ? config.localMaxBatchChars : 0
+        let batches = Self.splitIntoBatches(trimmed, maxChars: batchLimit)
+        if batches.count <= 1 {
+            return try await polishSingle(trimmed)
+        }
+        var pieces: [(text: String, trailingNewlines: String)] = []
+        for batch in batches {
+            let out = try await polishSingle(batch.text)
+            pieces.append((out, batch.trailingNewlines))
+        }
+        return Self.joinBatches(pieces)
+    }
+
+    private func polishSingle(_ trimmed: String) async throws -> String {
         let request = try TextPolisher.makeRequest(text: trimmed, config: config)
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
