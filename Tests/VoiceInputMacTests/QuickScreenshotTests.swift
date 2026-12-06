@@ -338,6 +338,30 @@ final class QuickScreenshotTests: XCTestCase {
         XCTAssertGreaterThan(color.red, 200)
     }
 
+    func testDrawUprightInFlippedContextKeepsTopRowAtTop() throws {
+        let source = twoToneImage(width: 20, height: 20)
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 20,
+            height: 20,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        // Simulate AppKit's isFlipped == true view coordinate transform.
+        ctx.translateBy(x: 0, y: 20)
+        ctx.scaleBy(x: 1, y: -1)
+        ScreenshotPNG.drawUprightInFlippedContext(source, in: CGRect(x: 0, y: 0, width: 20, height: 20), on: ctx)
+        let rendered = try XCTUnwrap(ctx.makeImage())
+        let top = try XCTUnwrap(pixelColor(of: rendered, x: 10, y: 2))
+        let bottom = try XCTUnwrap(pixelColor(of: rendered, x: 10, y: 17))
+        XCTAssertGreaterThan(top.red, 200)
+        XCTAssertLessThan(top.blue, 50)
+        XCTAssertGreaterThan(bottom.blue, 200)
+        XCTAssertLessThan(bottom.red, 50)
+    }
+
     // MARK: - helpers
 
     /// Image whose visually upper half is red and lower half blue.
@@ -378,8 +402,8 @@ final class QuickScreenshotTests: XCTestCase {
             return nil
         }
         context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
-        let rowFromTop = image.height - 1 - y
-        let index = rowFromTop * bytesPerRow + x * 4
+        // CGBitmapContext backing memory is stored top-row first (row 0 = visual top).
+        let index = y * bytesPerRow + x * 4
         guard index >= 0, index + 2 < buffer.count else { return nil }
         return (Int(buffer[index]), Int(buffer[index + 1]), Int(buffer[index + 2]))
     }

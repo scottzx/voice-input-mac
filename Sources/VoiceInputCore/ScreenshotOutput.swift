@@ -106,6 +106,17 @@ public enum ScreenshotPNG {
         }
         return image.cropping(to: rect)
     }
+
+    /// Draw a `CGImage` upright inside an AppKit flipped (`isFlipped == true`) `CGContext`.
+    /// CoreGraphics draws images bottom-up relative to the current CTM, so an already-flipped
+    /// view context must be unflipped around `rect` before calling `CGContext.draw`.
+    public static func drawUprightInFlippedContext(_ image: CGImage, in rect: CGRect, on ctx: CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: rect.origin.y + rect.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(origin: CGPoint(x: rect.origin.x, y: 0), size: rect.size))
+        ctx.restoreGState()
+    }
 }
 
 /// Clipboard write for the ⌘C / Enter path. TIFF is added because a few older readers

@@ -211,7 +211,7 @@ final class SelectionView: NSView {
         fatalError("init(coder:) is not used")
     }
 
-    /// Top-left origin, so the captured image draws upright and the crop math matches.
+    /// Top-left origin for selection geometry; `CGImage` draws go through `drawUprightInFlippedContext`.
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -227,7 +227,7 @@ final class SelectionView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let imageRect = NSRect(origin: .zero, size: bounds.size)
         // Freeze the desktop, dim it, then punch the region back to full brightness.
-        ctx.draw(shot.image, in: imageRect)
+        ScreenshotPNG.drawUprightInFlippedContext(shot.image, in: imageRect, on: ctx)
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)
         ctx.fill(bounds)
 
@@ -235,7 +235,7 @@ final class SelectionView: NSView {
             let hole = ScreenshotGeometry.flippedLocalRect(selection, screenFrame: shot.frame)
             ctx.saveGState()
             ctx.clip(to: hole)
-            ctx.draw(shot.image, in: imageRect)
+            ScreenshotPNG.drawUprightInFlippedContext(shot.image, in: imageRect, on: ctx)
             ctx.restoreGState()
             ctx.setStrokeColor(NSColor.white.cgColor)
             ctx.setLineWidth(1.5)
