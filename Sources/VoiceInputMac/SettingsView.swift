@@ -309,7 +309,7 @@ private struct ScreenshotSettingsSection: View {
                 }
                 .opacity(model.screenRecordingGranted ? 0.5 : 1)
             }
-            Text("按下 ⌃A 后拖拽框选，实时显示像素尺寸；松手后可拖动或缩放选区。功能键：⏎ / ⌘C / C 复制到剪贴板，S / ⌘S 直接保存到 \(ScreenshotNaming.displayPath(ScreenshotDestination.directory()))（文件名 Screenshot-YYYYMMDD-HHmmss.png），⇧⌘S 或「另存为…」自选位置，Esc 取消。多显示器与 Retina 原生分辨率裁剪均已支持。")
+            Text("按下 ⌃A 后拖拽框选，实时显示像素尺寸；松手后可拖动或缩放选区。功能键：⏎ / ⌘C / C 复制截图，O / ⌘O 识别文字并复制（Apple 原生 OCR），S / ⌘S 直接保存到 \(ScreenshotNaming.displayPath(ScreenshotDestination.directory()))（文件名 Screenshot-YYYYMMDD-HHmmss.png），⇧⌘S 或「另存为…」自选位置，Esc 取消。多显示器与 Retina 原生分辨率裁剪均已支持。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if model.enabled && !model.hotkeyRegistered {

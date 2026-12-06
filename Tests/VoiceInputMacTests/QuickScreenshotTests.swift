@@ -362,7 +362,62 @@ final class QuickScreenshotTests: XCTestCase {
         XCTAssertLessThan(bottom.red, 50)
     }
 
+    // MARK: - Native Vision OCR
+
+    func testOCRAssembleLinesSortsTopToBottomAndMergesSameVisualRow() {
+        let blocks = [
+            // Bottom row (lower midY)
+            OCRTextBlock(text: "第二行内容", boundingBox: CGRect(x: 0.10, y: 0.20, width: 0.40, height: 0.08)),
+            // Top row right column
+            OCRTextBlock(text: "2026", boundingBox: CGRect(x: 0.55, y: 0.71, width: 0.20, height: 0.08)),
+            // Top row left column (slightly different y within same line tolerance)
+            OCRTextBlock(text: "标题", boundingBox: CGRect(x: 0.10, y: 0.70, width: 0.25, height: 0.08)),
+            // Blank noise ignored
+            OCRTextBlock(text: "   ", boundingBox: CGRect(x: 0.10, y: 0.50, width: 0.10, height: 0.05)),
+        ]
+        XCTAssertEqual(ScreenshotOCR.assembleLines(from: blocks), "标题 2026\n第二行内容")
+    }
+
+    func testNativeVisionOCRRecognizesRenderedTextImage() throws {
+        let image = try renderTextImage(lines: ["Hello OCR 2026", "语音输入测试"])
+        let recognized = try ScreenshotOCR.recognizeText(in: image)
+        XCTAssertTrue(recognized.contains("Hello"), "got: \(recognized)")
+        XCTAssertTrue(recognized.contains("2026"), "got: \(recognized)")
+        XCTAssertTrue(recognized.contains("语音"), "got: \(recognized)")
+    }
+
     // MARK: - helpers
+
+    private func renderTextImage(lines: [String]) throws -> CGImage {
+        let width = 640
+        let height = 220
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 42, weight: .semibold),
+            .foregroundColor: NSColor.black,
+        ]
+        for (idx, line) in lines.enumerated() {
+            let y = CGFloat(height - 76 - idx * 72)
+            (line as NSString).draw(at: NSPoint(x: 32, y: y), withAttributes: attrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return try XCTUnwrap(rep.cgImage)
+    }
 
     /// Image whose visually upper half is red and lower half blue.
     private func twoToneImage(width: Int, height: Int) -> CGImage {

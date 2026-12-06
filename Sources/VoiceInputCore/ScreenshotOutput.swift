@@ -134,4 +134,11 @@ public enum ScreenshotClipboard {
         guard board.clearContents() != 0 else { return false }
         return board.writeObjects([item])
     }
+
+    @discardableResult
+    public static func copyText(_ text: String) -> Bool {
+        let board = NSPasteboard.general
+        guard board.clearContents() != 0 else { return false }
+        return board.setString(text, forType: .string)
+    }
 }

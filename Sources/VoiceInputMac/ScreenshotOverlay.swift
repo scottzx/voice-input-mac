@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import VoiceInputCore
 
 /// Live ⌃A capture session: a dim frozen frame of every screen, a region the user drags,
-/// resizes and moves, plus a floating toolbar bound to ⏎/⌘C/C, S/⌘S, ⇧⌘S and Esc.
+/// resizes and moves, plus a floating toolbar bound to ⏎/⌘C/C, O/⌘O, S/⌘S, ⇧⌘S and Esc.
 /// All coordinate math lives in `ScreenshotGeometry`; this file is presentation only.
 @MainActor
 final class ScreenshotSession {
@@ -78,6 +78,38 @@ final class ScreenshotSession {
         let copied = ScreenshotClipboard.copy(image)
         onMessage?(copied ? "已复制截图到剪贴板" : "剪贴板写入失败", !copied)
         finish()
+    }
+
+    func ocrToClipboard() {
+        guard let image = croppedImage() else {
+            onMessage?("没有可识别的选区", true)
+            finish()
+            return
+        }
+        let report = onMessage
+        report?("正在识别文字…", false)
+        finish()
+        Task.detached(priority: .userInitiated) {
+            do {
+                let text = try ScreenshotOCR.recognizeText(in: image)
+                await MainActor.run {
+                    guard !text.isEmpty else {
+                        report?("未识别到文字", true)
+                        return
+                    }
+                    let copied = ScreenshotClipboard.copyText(text)
+                    if copied {
+                        report?("已识别并复制 \(text.count) 字", false)
+                    } else {
+                        report?("剪贴板写入失败", true)
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    report?("文字识别失败：\(error.localizedDescription)", true)
+                }
+            }
+        }
     }
 
     func save(showingPanel: Bool) {
@@ -187,6 +219,7 @@ final class SelectionView: NSView {
         static let returnKey = UInt16(kVK_Return)
         static let keypadEnter = UInt16(kVK_ANSI_KeypadEnter)
         static let c = UInt16(kVK_ANSI_C)
+        static let o = UInt16(kVK_ANSI_O)
         static let s = UInt16(kVK_ANSI_S)
     }
 
@@ -317,7 +350,8 @@ final class SelectionView: NSView {
         bar.layer?.masksToBounds = true
         let saveHint = "直接保存到 \(ScreenshotNaming.displayPath(ScreenshotDestination.directory()))（S / ⌘S）"
         let specs: [(title: String, action: Selector, hint: String)] = [
-            ("复制", #selector(toolbarCopy), "复制到剪贴板（⏎ / ⌘C / C）"),
+            ("复制", #selector(toolbarCopy), "复制截图到剪贴板（⏎ / ⌘C / C）"),
+            ("OCR", #selector(toolbarOCR), "识别图中文字并复制到剪贴板（O / ⌘O）"),
             ("保存", #selector(toolbarSave), saveHint),
             ("另存为…", #selector(toolbarSaveAs), "选择保存位置（⇧⌘S）"),
             ("取消", #selector(toolbarCancel), "取消截图（Esc）"),
@@ -364,6 +398,7 @@ final class SelectionView: NSView {
     }
 
     @objc private func toolbarCopy() { enqueue { $0.copyToClipboard() } }
+    @objc private func toolbarOCR() { enqueue { $0.ocrToClipboard() } }
     @objc private func toolbarSave() { enqueue { $0.save(showingPanel: false) } }
     @objc private func toolbarSaveAs() { enqueue { $0.save(showingPanel: true) } }
     @objc private func toolbarCancel() { enqueue { $0.cancel() } }
@@ -489,6 +524,8 @@ final class SelectionView: NSView {
             enqueue { $0.copyToClipboard() }
         case Key.c where bare || flags == .command || flags == .control:
             enqueue { $0.copyToClipboard() }
+        case Key.o where bare || flags == .command:
+            enqueue { $0.ocrToClipboard() }
         case Key.s where flags.contains([.shift, .command]):
             enqueue { $0.save(showingPanel: true) }
         case Key.s where bare || flags == .command:
