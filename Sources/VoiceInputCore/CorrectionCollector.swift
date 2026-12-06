@@ -18,6 +18,7 @@ public struct CorrectionRecord: Codable, Equatable, Sendable {
     public let editRatio: Double
     public let diffSpan: DiffSpan?
     public let source: String
+    public let traceId: String?
 
     public init(
         timestamp: Date = Date(),
@@ -26,7 +27,8 @@ public struct CorrectionRecord: Codable, Equatable, Sendable {
         userFinal: String,
         editRatio: Double,
         diffSpan: DiffSpan?,
-        source: String
+        source: String,
+        traceId: String? = nil
     ) {
         self.timestamp = timestamp
         self.rawASR = rawASR
@@ -35,6 +37,23 @@ public struct CorrectionRecord: Codable, Equatable, Sendable {
         self.editRatio = editRatio
         self.diffSpan = diffSpan
         self.source = source
+        self.traceId = traceId
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case timestamp, rawASR, modelOut, userFinal, editRatio, diffSpan, source, traceId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        timestamp = try container.decode(Date.self, forKey: .timestamp)
+        rawASR = try container.decode(String.self, forKey: .rawASR)
+        modelOut = try container.decode(String.self, forKey: .modelOut)
+        userFinal = try container.decode(String.self, forKey: .userFinal)
+        editRatio = try container.decode(Double.self, forKey: .editRatio)
+        diffSpan = try container.decodeIfPresent(DiffSpan.self, forKey: .diffSpan)
+        source = try container.decode(String.self, forKey: .source)
+        traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
 }
 
@@ -73,7 +92,8 @@ public final class CorrectionCollector: @unchecked Sendable {
         userFinal: String,
         source: String = "ax_window",
         maxEditRatio: Double = 0.35,
-        timestamp: Date = Date()
+        timestamp: Date = Date(),
+        traceId: String? = nil
     ) -> CorrectionAnalysis {
         let cleanedModel = modelOut.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedFinal = userFinal.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,7 +117,8 @@ public final class CorrectionCollector: @unchecked Sendable {
             userFinal: cleanedFinal,
             editRatio: ratio,
             diffSpan: span,
-            source: source
+            source: source,
+            traceId: traceId
         )
         return .correction(record)
     }
@@ -141,13 +162,15 @@ public final class CorrectionCollector: @unchecked Sendable {
         rawASR: String,
         modelOut: String,
         userFinal: String,
-        source: String = "ax_window"
+        source: String = "ax_window",
+        traceId: String? = nil
     ) -> CorrectionRecord? {
         guard case .correction(let record) = Self.analyze(
             rawASR: rawASR,
             modelOut: modelOut,
             userFinal: userFinal,
-            source: source
+            source: source,
+            traceId: traceId
         ) else {
             return nil
         }

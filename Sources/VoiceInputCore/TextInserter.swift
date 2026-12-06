@@ -135,6 +135,12 @@ public final class TextInserter {
         }
     }
 
+    /// True when the focused control is a secure/password field; false when unknown or AX is unavailable.
+    public func isFocusedFieldSecure() -> Bool {
+        guard isTrusted, let element = focusedElement() else { return false }
+        return isSecureElement(element)
+    }
+
     /// Read-only Accessibility snapshot of the currently focused text control for
     /// short-window correction observation. Never reads secure/password fields.
     public func readFocusedFieldSnapshot(maxLength: Int = 20_000) -> FocusedFieldSnapshot? {

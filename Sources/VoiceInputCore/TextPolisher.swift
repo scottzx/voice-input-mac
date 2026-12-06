@@ -39,6 +39,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
     public var autoPolishDictation: Bool
     public var hotwordsText: String
     public var collectCorrections: Bool
+    public var recordPolishTraces: Bool
 
     public init(
         enabled: Bool = false,
@@ -53,7 +54,8 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         localPromptStyle: PolisherLocalPromptStyle = .auto,
         autoPolishDictation: Bool = false,
         hotwordsText: String = "",
-        collectCorrections: Bool = false
+        collectCorrections: Bool = false,
+        recordPolishTraces: Bool = false
     ) {
         self.enabled = enabled
         self.baseURL = baseURL
@@ -68,12 +70,13 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         self.autoPolishDictation = autoPolishDictation
         self.hotwordsText = hotwordsText
         self.collectCorrections = collectCorrections
+        self.recordPolishTraces = recordPolishTraces
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, baseURL, apiKey, model, systemPrompt
         case mode, localModelPath, localPort, llamaServerPath
-        case localPromptStyle, autoPolishDictation, hotwordsText, collectCorrections
+        case localPromptStyle, autoPolishDictation, hotwordsText, collectCorrections, recordPolishTraces
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,6 +94,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         autoPolishDictation = try container.decodeIfPresent(Bool.self, forKey: .autoPolishDictation) ?? false
         hotwordsText = try container.decodeIfPresent(String.self, forKey: .hotwordsText) ?? ""
         collectCorrections = try container.decodeIfPresent(Bool.self, forKey: .collectCorrections) ?? false
+        recordPolishTraces = try container.decodeIfPresent(Bool.self, forKey: .recordPolishTraces) ?? false
     }
 
     public var resolvedLocalPromptStyle: PolisherLocalPromptStyle {
@@ -167,11 +171,18 @@ public final class TextPolisher: @unchecked Sendable {
         public let text: String
         public let usedLLM: Bool
         public let guardrailRejection: PolishGuardrailRejection?
+        public let rawModelOutput: String?
 
-        public init(text: String, usedLLM: Bool, guardrailRejection: PolishGuardrailRejection? = nil) {
+        public init(
+            text: String,
+            usedLLM: Bool,
+            guardrailRejection: PolishGuardrailRejection? = nil,
+            rawModelOutput: String? = nil
+        ) {
             self.text = text
             self.usedLLM = usedLLM
             self.guardrailRejection = guardrailRejection
+            self.rawModelOutput = rawModelOutput
         }
     }
 
@@ -192,9 +203,14 @@ public final class TextPolisher: @unchecked Sendable {
         let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
         switch PolishGuardrails.validate(input: prepared, output: withHotwords) {
         case .success(let valid):
-            return GuardedPolishResult(text: valid, usedLLM: true)
+            return GuardedPolishResult(text: valid, usedLLM: true, rawModelOutput: withHotwords)
         case .failure(let rejection):
-            return GuardedPolishResult(text: prepared, usedLLM: false, guardrailRejection: rejection)
+            return GuardedPolishResult(
+                text: prepared,
+                usedLLM: false,
+                guardrailRejection: rejection,
+                rawModelOutput: withHotwords
+            )
         }
     }
 

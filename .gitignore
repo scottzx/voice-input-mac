@@ -10,4 +10,6 @@ Resources/models/
 .1agents/
 .claude/
 .playwright-mcp/
+__pycache__/
+*.pyc
 

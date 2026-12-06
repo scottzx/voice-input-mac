@@ -157,6 +157,25 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Toggle("本地采集手动纠偏数据", isOn: polisherBinding.collectCorrections)
+                Toggle("全量记录转写与润色轨迹（供强模型离线打标）", isOn: polisherBinding.recordPolishTraces)
+                if state.polisherConfig.recordPolishTraces || state.traceCount > 0 {
+                    HStack {
+                        Text("已记录 \(state.traceCount) 条")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("查看文件") {
+                            state.revealTracesFile()
+                        }
+                        Button("清空记录") {
+                            state.clearTraces()
+                        }
+                        .disabled(state.traceCount == 0)
+                    }
+                    Text("纯本地写入 polish_traces.jsonl，自动跳过密码框；可用 scripts/llm_polish_eval/label_traces.py 离线打标并导出微调集。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if state.polisherConfig.collectCorrections || state.correctionCount > 0 {
                     HStack {
                         Text("已采集 \(state.correctionCount) 条")

@@ -43,6 +43,7 @@ final class AppState: ObservableObject {
     @Published private(set) var localLLMStatus = LocalLLMServer.Status(isRunning: false, modelPath: nil, port: nil)
     @Published private(set) var isPreparingLocalLLM = false
     @Published private(set) var correctionCount = 0
+    @Published private(set) var traceCount = 0
     @Published private(set) var suggestedHotwords: [HotwordRule] = []
     @Published private(set) var listenMode: ListenMode = .off
     @Published var recordingKeyChoice: RecordingKeyChoice = .fn
@@ -87,6 +88,7 @@ final class AppState: ObservableObject {
     private let polisher = TextPolisher()
     private let localLLMServer = LocalLLMServer()
     private let correctionCollector = CorrectionCollector()
+    private let traceLogger = PolishTraceLogger()
     private var observationBaselineWork: DispatchWorkItem?
     private var observationFollowUpWork: DispatchWorkItem?
     private var localLLMPrepareTask: Task<Void, Never>?
@@ -167,6 +169,7 @@ final class AppState: ObservableObject {
         locateModel()
         refreshLocalLLMResources()
         refreshCorrectionStats()
+        refreshTraceStats()
         refreshInputDevices()
         capture.onConfigurationChange = { [weak self] in
             Task { @MainActor in self?.handleInputDevicesChanged() }
@@ -198,6 +201,7 @@ final class AppState: ObservableObject {
             refreshLocalLLMResources()
         }
         refreshCorrectionStats()
+        refreshTraceStats()
     }
 
     func refreshCorrectionStats() {
@@ -220,6 +224,27 @@ final class AppState: ObservableObject {
         updated.hotwordsText = HotwordDictionary.format(rules)
         updatePolisherConfig(updated)
         statusLine = "已加入 \(addedCount) 条推荐热词"
+    }
+
+    func refreshTraceStats() {
+        traceCount = traceLogger.count()
+    }
+
+    func revealTracesFile() {
+        let url = traceLogger.storeURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
+        }
+    }
+
+    func clearTraces() {
+        traceLogger.clear()
+        refreshTraceStats()
+        statusLine = "已清空润色轨迹记录"
     }
 
     func revealCorrectionsFile() {
@@ -259,7 +284,53 @@ final class AppState: ObservableObject {
         observationFollowUpWork = nil
     }
 
-    private func scheduleCorrectionObservation(rawASR: String, modelOut: String, source: String) {
+    private func polishTraceModelName() -> String {
+        switch polisherConfig.mode {
+        case .remote:
+            return polisherConfig.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .local:
+            let path = polisherConfig.localModelPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !path.isEmpty else { return "" }
+            return URL(fileURLWithPath: path).lastPathComponent
+        }
+    }
+
+    @discardableResult
+    private func recordPolishTraceIfEnabled(
+        source: String,
+        rawASR: String,
+        afterHotwords: String,
+        rawModelOut: String?,
+        finalText: String,
+        usedLLM: Bool,
+        guardrailRejection: PolishGuardrailRejection?,
+        latencyMs: Int?,
+        error: String?
+    ) -> String? {
+        guard polisherConfig.recordPolishTraces, !inserter.isFocusedFieldSecure() else { return nil }
+        let record = PolishTraceRecord(
+            source: source,
+            model: polishTraceModelName(),
+            rawASR: rawASR,
+            afterHotwords: afterHotwords,
+            modelOut: rawModelOut ?? "",
+            finalText: finalText,
+            usedLLM: usedLLM,
+            guardrailRejection: PolishTraceRecordFormatting.guardrailRejectionDescription(guardrailRejection),
+            latencyMs: latencyMs,
+            error: error
+        )
+        traceLogger.append(record)
+        traceCount = traceLogger.count()
+        return record.id
+    }
+
+    private func scheduleCorrectionObservation(
+        rawASR: String,
+        modelOut: String,
+        source: String,
+        traceId: String? = nil
+    ) {
         cancelCorrectionObservation()
         guard polisherConfig.collectCorrections, inserter.isTrusted else { return }
         let trimmedOut = modelOut.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -297,7 +368,8 @@ final class AppState: ObservableObject {
                     rawASR: rawASR,
                     modelOut: trimmedOut,
                     userFinal: edited,
-                    source: source
+                    source: source,
+                    traceId: traceId
                 ) != nil {
                     self.refreshCorrectionStats()
                 }
@@ -818,20 +890,48 @@ final class AppState: ObservableObject {
                 }
             }
             guard self.polishSession == session else { return }
+            let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let afterHotwords = HotwordDictionary.apply(trimmedInput, rawRules: polisherConfig.hotwordsText)
+            let polishStart = Date()
             do {
                 statusLine = "整理中…"
                 let outcome = try await polisher.polishWithGuardrails(input)
+                let latencyMs = Int(Date().timeIntervalSince(polishStart) * 1000)
+                let llmUsed = outcome.rawModelOutput != nil
                 await MainActor.run {
                     guard self.polishSession == session else { return }
+                    let traceId = self.recordPolishTraceIfEnabled(
+                        source: "selection_polish",
+                        rawASR: trimmedInput,
+                        afterHotwords: afterHotwords,
+                        rawModelOut: outcome.rawModelOutput,
+                        finalText: outcome.guardrailRejection == nil ? outcome.text : afterHotwords,
+                        usedLLM: llmUsed,
+                        guardrailRejection: outcome.guardrailRejection,
+                        latencyMs: latencyMs,
+                        error: nil
+                    )
                     if outcome.guardrailRejection != nil {
                         self.flashPolishFeedback("整理结果未通过安全校验，已保留原稿", isError: false)
                         return
                     }
-                    self.applyPolished(outcome.text, rawInput: input, session: session)
+                    self.applyPolished(outcome.text, rawInput: input, session: session, traceId: traceId)
                 }
             } catch {
+                let latencyMs = Int(Date().timeIntervalSince(polishStart) * 1000)
                 await MainActor.run {
                     guard self.polishSession == session else { return }
+                    _ = self.recordPolishTraceIfEnabled(
+                        source: "selection_polish",
+                        rawASR: trimmedInput,
+                        afterHotwords: afterHotwords,
+                        rawModelOut: nil,
+                        finalText: afterHotwords,
+                        usedLLM: false,
+                        guardrailRejection: nil,
+                        latencyMs: latencyMs,
+                        error: error.localizedDescription
+                    )
                     self.flashPolishFeedback(error.localizedDescription, isError: true)
                 }
             }
@@ -859,7 +959,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func applyPolished(_ polished: String, rawInput: String, session: Int) {
+    private func applyPolished(_ polished: String, rawInput: String, session: Int, traceId: String? = nil) {
         defer { isPolishing = false }
         guard !polished.isEmpty else {
             flashPolishFeedback("整理结果为空", isError: true)
@@ -871,7 +971,12 @@ final class AppState: ObservableObject {
         // degrades gracefully otherwise.
         if inserter.insert(polished) {
             statusLine = "已整理"
-            scheduleCorrectionObservation(rawASR: rawInput, modelOut: polished, source: "selection_polish")
+            scheduleCorrectionObservation(
+                rawASR: rawInput,
+                modelOut: polished,
+                source: "selection_polish",
+                traceId: traceId
+            )
         } else {
             statusLine = "整理完成但未能写入"
             errorMessage = "整理完成但没找到可写入的位置。"
@@ -976,13 +1081,25 @@ final class AppState: ObservableObject {
                 self.statusLine = "识别失败"
             case .success(let text):
                 guard TextCleanup.isUseful(text) else { return }
-                let fallbackText = HotwordDictionary.apply(text, rawRules: self.polisherConfig.hotwordsText)
+                let trimmedASR = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let afterHotwords = HotwordDictionary.apply(trimmedASR, rawRules: self.polisherConfig.hotwordsText)
                 let shouldAutoPolish = self.polisherConfig.autoPolishDictation
                     && self.polisherConfig.isConfigured
-                    && fallbackText.count >= TextPolisher.autoPolishMinChars
+                    && afterHotwords.count >= TextPolisher.autoPolishMinChars
 
                 if !shouldAutoPolish {
-                    self.commitUtteranceText(fallbackText, rawASR: text, usedLLM: false)
+                    let traceId = self.recordPolishTraceIfEnabled(
+                        source: "dictation_direct",
+                        rawASR: trimmedASR,
+                        afterHotwords: afterHotwords,
+                        rawModelOut: nil,
+                        finalText: afterHotwords,
+                        usedLLM: false,
+                        guardrailRejection: nil,
+                        latencyMs: nil,
+                        error: nil
+                    )
+                    self.commitUtteranceText(afterHotwords, rawASR: text, usedLLM: false, traceId: traceId)
                     return
                 }
 
@@ -990,17 +1107,53 @@ final class AppState: ObservableObject {
                 if self.polisherConfig.mode == .local && !self.localLLMServer.status.isRunning {
                     await self.ensureLocalLLMReady()
                 }
+                let polishStart = Date()
                 do {
                     let outcome = try await self.polisher.polishWithGuardrails(text)
-                    self.commitUtteranceText(outcome.text, rawASR: text, usedLLM: outcome.usedLLM)
+                    let latencyMs = Int(Date().timeIntervalSince(polishStart) * 1000)
+                    let llmUsed = outcome.rawModelOutput != nil
+                    let traceId = self.recordPolishTraceIfEnabled(
+                        source: "dictation_auto",
+                        rawASR: trimmedASR,
+                        afterHotwords: afterHotwords,
+                        rawModelOut: outcome.rawModelOutput,
+                        finalText: outcome.text,
+                        usedLLM: llmUsed,
+                        guardrailRejection: outcome.guardrailRejection,
+                        latencyMs: latencyMs,
+                        error: nil
+                    )
+                    self.commitUtteranceText(
+                        outcome.text,
+                        rawASR: text,
+                        usedLLM: outcome.usedLLM,
+                        traceId: traceId
+                    )
                 } catch {
-                    self.commitUtteranceText(fallbackText, rawASR: text, usedLLM: false)
+                    let latencyMs = Int(Date().timeIntervalSince(polishStart) * 1000)
+                    let traceId = self.recordPolishTraceIfEnabled(
+                        source: "dictation_auto",
+                        rawASR: trimmedASR,
+                        afterHotwords: afterHotwords,
+                        rawModelOut: nil,
+                        finalText: afterHotwords,
+                        usedLLM: false,
+                        guardrailRejection: nil,
+                        latencyMs: latencyMs,
+                        error: error.localizedDescription
+                    )
+                    self.commitUtteranceText(afterHotwords, rawASR: text, usedLLM: false, traceId: traceId)
                 }
             }
         }
     }
 
-    private func commitUtteranceText(_ finalText: String, rawASR: String, usedLLM: Bool) {
+    private func commitUtteranceText(
+        _ finalText: String,
+        rawASR: String,
+        usedLLM: Bool,
+        traceId: String? = nil
+    ) {
         let glue = TextCleanup.glue(previous: lastPasted, incoming: finalText)
         let payload = glue + finalText
         lastPasted = finalText
@@ -1010,7 +1163,12 @@ final class AppState: ObservableObject {
         if !wrote || !inserter.isTrusted {
             errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
         } else if usedLLM {
-            scheduleCorrectionObservation(rawASR: rawASR, modelOut: finalText, source: "dictation_auto")
+            scheduleCorrectionObservation(
+                rawASR: rawASR,
+                modelOut: finalText,
+                source: "dictation_auto",
+                traceId: traceId
+            )
         }
     }
 
