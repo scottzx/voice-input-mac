@@ -156,6 +156,16 @@ public struct EnergyVAD: Sendable {
         return .speechEnd(pcm: pcm)
     }
 
+    /// Returns a copy of the currently accumulated speech buffer (optionally capped to the
+    /// trailing `maxSamples`) for non-destructive live preview while the user is still speaking.
+    public func currentUtteranceSnapshot(maxSamples: Int? = nil) -> [Float] {
+        guard inSpeech, !utterance.isEmpty else { return [] }
+        if let maxSamples, maxSamples > 0, utterance.count > maxSamples {
+            return Array(utterance.suffix(maxSamples))
+        }
+        return utterance
+    }
+
     private mutating func consumeFrame(_ frame: [Float]) -> Event? {
         let rms = Self.rms(frame)
         lastRMS = rms

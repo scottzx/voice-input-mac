@@ -5,6 +5,7 @@ import Foundation
 public enum LocalModelCatalog {
     private static let asrMarkers = [
         "sensevoice", "whisper", "paraformer", "funasr", "silero", "vad",
+        "qwen3asr", "parakeet", "moonshine",
     ]
 
     public static func defaultDirectories(

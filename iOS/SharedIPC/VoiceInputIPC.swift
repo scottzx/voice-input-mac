@@ -26,12 +26,29 @@ public enum VoiceInputAppGroup {
         ipcDirectoryURL.appendingPathComponent("result.json")
     }
 
+    public static var resultsQueueFileURL: URL {
+        ipcDirectoryURL.appendingPathComponent("results.json")
+    }
+
     public static var commandFileURL: URL {
         ipcDirectoryURL.appendingPathComponent("command.json")
     }
 
     public static var sharedDefaults: UserDefaults {
         UserDefaults(suiteName: suiteName) ?? .standard
+    }
+}
+
+public enum VoiceAudioLevel {
+    /// Maps linear 16 kHz PCM RMS to a perceptual 0...1 level using a dB curve
+    /// (-48 dB ambient floor -> 0.0, -16 dB clear speech -> 1.0).
+    public static func normalize(rms: Float) -> Float {
+        guard rms > 0.0001 else { return 0 }
+        let db = 20 * log10(rms)
+        let minDB: Float = -48
+        let maxDB: Float = -16
+        let normalized = (db - minDB) / (maxDB - minDB)
+        return min(1, max(0, normalized))
     }
 }
 
@@ -74,6 +91,8 @@ public struct VoiceIPCCommand: Codable, Equatable, Sendable {
         case stopDictation
         case stopSession
         case setPolishEnabled
+        case keyboardAppeared
+        case keyboardDismissed
     }
 
     public var id: String
@@ -99,6 +118,7 @@ public struct VoiceIPCStatusSnapshot: Codable, Equatable, Sendable {
     public var state: VoiceSessionState
     public var audioLevel: Float
     public var statusText: String
+    public var livePreviewText: String?
     public var polishEnabled: Bool
     public var modelsReady: Bool
     public var errorMessage: String?
@@ -109,6 +129,7 @@ public struct VoiceIPCStatusSnapshot: Codable, Equatable, Sendable {
         state: VoiceSessionState = .inactive,
         audioLevel: Float = 0,
         statusText: String = VoiceSessionState.inactive.shortLabel,
+        livePreviewText: String? = nil,
         polishEnabled: Bool = true,
         modelsReady: Bool = false,
         errorMessage: String? = nil,
@@ -118,20 +139,32 @@ public struct VoiceIPCStatusSnapshot: Codable, Equatable, Sendable {
         self.state = state
         self.audioLevel = audioLevel
         self.statusText = statusText
+        self.livePreviewText = livePreviewText
         self.polishEnabled = polishEnabled
         self.modelsReady = modelsReady
         self.errorMessage = errorMessage
         self.updatedAt = updatedAt
     }
 
-    /// Considers a background audio session alive if refreshed within the last 180 seconds.
-    public func isSessionFresh(now: Date = Date(), maxAge: TimeInterval = 180) -> Bool {
+    /// Considers a background audio session alive if refreshed by the host heartbeat within `maxAge`.
+    public func isSessionFresh(now: Date = Date(), maxAge: TimeInterval = 40) -> Bool {
         sessionActive && now.timeIntervalSince(updatedAt) <= maxAge
     }
 }
 
 public struct VoiceIPCResult: Codable, Equatable, Sendable {
+    public enum Stage: String, Codable, Equatable, Sendable {
+        /// Real-time streaming partial while the user is still speaking (updates inline marked text).
+        case partial
+        /// Immediate raw ASR commit on utterance end (stays marked while LLM polishes in-place).
+        case draft
+        /// Final utterance result (polished or unpolished); commits inline marked text.
+        case final
+    }
+
     public var id: String
+    public var utteranceId: String
+    public var stage: Stage
     public var rawASR: String
     public var finalText: String
     public var usedLLM: Bool
@@ -139,12 +172,16 @@ public struct VoiceIPCResult: Codable, Equatable, Sendable {
 
     public init(
         id: String = UUID().uuidString,
+        utteranceId: String = UUID().uuidString,
+        stage: Stage = .final,
         rawASR: String,
         finalText: String,
         usedLLM: Bool,
         createdAt: Date = Date()
     ) {
         self.id = id
+        self.utteranceId = utteranceId
+        self.stage = stage
         self.rawASR = rawASR
         self.finalText = finalText
         self.usedLLM = usedLLM
@@ -239,8 +276,23 @@ public final class VoiceIPCStore: @unchecked Sendable {
 
     private static let lastConsumedResultKey = "ipc.lastConsumedResultId"
     private static let lastConsumedCommandKey = "ipc.lastConsumedCommandId"
+    private static let pendingWakeTimestampKey = "ipc.pendingWakeRequestedAt"
+    private static let maxQueuedResults = 48
+    private let queueLock = NSLock()
 
     public init() {}
+
+    public func markWakeRequested(now: Date = Date()) {
+        VoiceInputAppGroup.sharedDefaults.set(now.timeIntervalSince1970, forKey: Self.pendingWakeTimestampKey)
+    }
+
+    public func consumePendingWakeRequest(now: Date = Date(), maxAge: TimeInterval = 20) -> Bool {
+        let defaults = VoiceInputAppGroup.sharedDefaults
+        let ts = defaults.double(forKey: Self.pendingWakeTimestampKey)
+        guard ts > 0 else { return false }
+        defaults.removeObject(forKey: Self.pendingWakeTimestampKey)
+        return now.timeIntervalSince1970 - ts <= maxAge
+    }
 
     public func writeStatus(_ status: VoiceIPCStatusSnapshot, notify: Bool = true) {
         write(status, to: VoiceInputAppGroup.statusFileURL)
@@ -254,22 +306,45 @@ public final class VoiceIPCStore: @unchecked Sendable {
     }
 
     public func writeResult(_ result: VoiceIPCResult, notify: Bool = true) {
+        queueLock.lock()
+        var queue = read([VoiceIPCResult].self, from: VoiceInputAppGroup.resultsQueueFileURL) ?? []
+        queue.append(result)
+        if queue.count > Self.maxQueuedResults {
+            queue = Array(queue.suffix(Self.maxQueuedResults))
+        }
+        write(queue, to: VoiceInputAppGroup.resultsQueueFileURL)
         write(result, to: VoiceInputAppGroup.resultFileURL)
+        queueLock.unlock()
         if notify {
             DarwinNotificationBridge.post(VoiceDarwinNotification.result)
         }
     }
 
-    public func consumePendingResult() -> VoiceIPCResult? {
-        guard let result = read(VoiceIPCResult.self, from: VoiceInputAppGroup.resultFileURL) else {
-            return nil
+    public func consumePendingResults(maxAge: TimeInterval = 15) -> [VoiceIPCResult] {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        guard let queue = read([VoiceIPCResult].self, from: VoiceInputAppGroup.resultsQueueFileURL),
+              !queue.isEmpty else {
+            return []
         }
         let defaults = VoiceInputAppGroup.sharedDefaults
-        if defaults.string(forKey: Self.lastConsumedResultKey) == result.id {
-            return nil
+        let lastId = defaults.string(forKey: Self.lastConsumedResultKey)
+        let freshItems: [VoiceIPCResult]
+        if let lastId, let idx = queue.lastIndex(where: { $0.id == lastId }) {
+            let nextIdx = queue.index(after: idx)
+            freshItems = nextIdx < queue.endIndex ? Array(queue[nextIdx...]) : []
+        } else {
+            let now = Date()
+            freshItems = queue.filter { now.timeIntervalSince($0.createdAt) <= maxAge }
         }
-        defaults.set(result.id, forKey: Self.lastConsumedResultKey)
-        return result
+        if let newest = queue.last {
+            defaults.set(newest.id, forKey: Self.lastConsumedResultKey)
+        }
+        return freshItems
+    }
+
+    public func consumePendingResult() -> VoiceIPCResult? {
+        consumePendingResults().last
     }
 
     public func sendCommand(_ command: VoiceIPCCommand) {

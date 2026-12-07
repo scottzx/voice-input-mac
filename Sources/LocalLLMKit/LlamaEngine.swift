@@ -89,6 +89,11 @@ public enum LocalLLMError: Error, Equatable, LocalizedError {
 /// prompt prefill.
 public final class LlamaEngine: @unchecked Sendable {
     public static let defaultContextSize = 1024
+    #if os(iOS)
+    public static let defaultPreferCPUOnly = true
+    #else
+    public static let defaultPreferCPUOnly = false
+    #endif
 
     private static let backendInitOnce: Void = {
         llama_log_set({ _, _, _ in }, nil)
@@ -105,12 +110,15 @@ public final class LlamaEngine: @unchecked Sendable {
         var cachedTokens: [llama_token]
     }
 
+    private let preferCPUOnly: Bool
     private let workQueue = DispatchQueue(label: "voice.input.local-llm.engine", qos: .userInitiated)
     private let stateLock = NSLock()
     private var loaded: LoadedState?
     private var statusSnapshot = LocalLLMStatus(isLoaded: false)
 
-    public init() {}
+    public init(preferCPUOnly: Bool = LlamaEngine.defaultPreferCPUOnly) {
+        self.preferCPUOnly = preferCPUOnly
+    }
 
     deinit {
         unloadSync()
@@ -208,19 +216,49 @@ public final class LlamaEngine: @unchecked Sendable {
         unloadSync()
 
         var modelParams = llama_model_default_params()
-        modelParams.n_gpu_layers = -1
+        modelParams.n_gpu_layers = preferCPUOnly ? 0 : -1
 
-        guard let model = llama_model_load_from_file(modelPath, modelParams) else {
+        let loadedModel: OpaquePointer?
+        if preferCPUOnly {
+            // Attach ONLY CPU + host-memory ACCEL (Apple Accelerate/AMX BLAS), explicitly
+            // excluding Metal GPU so iOS background execution never hits GPU restrictions.
+            var cpuDevices: [ggml_backend_dev_t?] = []
+            if let accel = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_ACCEL) {
+                cpuDevices.append(accel)
+            }
+            if let cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) {
+                cpuDevices.append(cpu)
+            }
+            cpuDevices.append(nil)
+            loadedModel = cpuDevices.withUnsafeMutableBufferPointer { buf in
+                modelParams.devices = buf.baseAddress
+                return llama_model_load_from_file(modelPath, modelParams)
+            }
+        } else {
+            loadedModel = llama_model_load_from_file(modelPath, modelParams)
+        }
+
+        guard let model = loadedModel else {
             throw LocalLLMError.loadFailed(URL(fileURLWithPath: modelPath).lastPathComponent)
         }
 
         var ctxParams = llama_context_default_params()
         ctxParams.n_ctx = UInt32(contextSize)
-        let batchSize = UInt32(min(512, contextSize))
+        #if os(iOS)
+        let batchCap = 256
+        #else
+        let batchCap = 512
+        #endif
+        let batchSize = UInt32(min(batchCap, contextSize))
         ctxParams.n_batch = batchSize
         ctxParams.n_ubatch = batchSize
         ctxParams.n_seq_max = 1
-        let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        if preferCPUOnly {
+            ctxParams.offload_kqv = false
+            ctxParams.op_offload = false
+        }
+        let pCoreEstimate = preferCPUOnly ? 4 : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 2))
+        let threads = Int32(min(pCoreEstimate, max(2, ProcessInfo.processInfo.activeProcessorCount)))
         ctxParams.n_threads = threads
         ctxParams.n_threads_batch = threads
 

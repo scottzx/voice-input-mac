@@ -19,6 +19,7 @@ final class VoiceBarView: UIView {
     private let typingButton = UIButton(type: .system)
     private let globeButton = UIButton(type: .system)
     private let dictationButton = UIButton(type: .system)
+    private let micIconView = UIImageView(image: UIImage(systemName: "mic.fill"))
     private let statusLabel = UILabel()
     private let levelStack = UIStackView()
     private let levelBars: [UIView] = (0..<5).map { _ in UIView() }
@@ -30,7 +31,9 @@ final class VoiceBarView: UIView {
 
     private var polishEnabled = true
     private var isRecording = false
+    private var isSleeping = false
     private var pulseLayer: CALayer?
+    private var barHeightConstraints: [NSLayoutConstraint] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -59,32 +62,38 @@ final class VoiceBarView: UIView {
         dictationButton.layer.cornerCurve = .continuous
         dictationButton.addTarget(self, action: #selector(tapDictation), for: .touchUpInside)
 
-        statusLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        statusLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         statusLabel.textColor = .label
         statusLabel.text = "轻点说话"
+        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         levelStack.axis = .horizontal
         levelStack.spacing = 3
         levelStack.alignment = .center
+        barHeightConstraints.removeAll()
         for bar in levelBars {
-            bar.backgroundColor = .systemBlue
+            bar.backgroundColor = .label
             bar.layer.cornerRadius = 1.5
             bar.translatesAutoresizingMaskIntoConstraints = false
+            let heightConstraint = bar.heightAnchor.constraint(equalToConstant: 5)
+            barHeightConstraints.append(heightConstraint)
             NSLayoutConstraint.activate([
                 bar.widthAnchor.constraint(equalToConstant: 3),
-                bar.heightAnchor.constraint(equalToConstant: 6),
+                heightConstraint,
             ])
             levelStack.addArrangedSubview(bar)
         }
 
-        let mic = UIImageView(image: UIImage(systemName: "mic.fill"))
-        mic.tintColor = .systemBlue
-        mic.setContentHuggingPriority(.required, for: .horizontal)
+        micIconView.tintColor = .label
+        micIconView.setContentHuggingPriority(.required, for: .horizontal)
+        micIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        levelStack.setContentHuggingPriority(.required, for: .horizontal)
+        levelStack.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let centerStack = UIStackView(arrangedSubviews: [mic, statusLabel, levelStack])
+        let centerStack = UIStackView(arrangedSubviews: [micIconView, statusLabel, levelStack])
         centerStack.axis = .horizontal
-        centerStack.spacing = 8
+        centerStack.spacing = 7
         centerStack.alignment = .center
         centerStack.isUserInteractionEnabled = false
         dictationButton.addSubview(centerStack)
@@ -92,6 +101,8 @@ final class VoiceBarView: UIView {
         NSLayoutConstraint.activate([
             centerStack.centerXAnchor.constraint(equalTo: dictationButton.centerXAnchor),
             centerStack.centerYAnchor.constraint(equalTo: dictationButton.centerYAnchor),
+            centerStack.leadingAnchor.constraint(greaterThanOrEqualTo: dictationButton.leadingAnchor, constant: 12),
+            centerStack.trailingAnchor.constraint(lessThanOrEqualTo: dictationButton.trailingAnchor, constant: -12),
             dictationButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
@@ -120,7 +131,7 @@ final class VoiceBarView: UIView {
         accessBanner.font = .systemFont(ofSize: 11)
         accessBanner.textColor = .secondaryLabel
         accessBanner.textAlignment = .center
-        accessBanner.numberOfLines = 2
+        accessBanner.numberOfLines = 1
         accessBanner.isHidden = true
 
         let rightStack = UIStackView(arrangedSubviews: [polishButton, restoreButton, deleteButton, returnButton])
@@ -149,7 +160,7 @@ final class VoiceBarView: UIView {
             dictationButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
             accessBanner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             accessBanner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            accessBanner.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            accessBanner.topAnchor.constraint(equalTo: topAnchor, constant: 4),
         ])
 
         updatePolishBadge()
@@ -184,12 +195,36 @@ final class VoiceBarView: UIView {
     }
 
     func apply(status: VoiceIPCStatusSnapshot) {
-        statusLabel.text = status.statusText.isEmpty ? status.state.shortLabel : status.statusText
         polishEnabled = status.polishEnabled
         updatePolishBadge()
-        updateAudioLevel(status.audioLevel)
+
+        let alive = status.isSessionFresh()
+        if !alive {
+            isSleeping = true
+            setRecordingAppearance(false)
+            statusLabel.text = "后台已休眠 · 轻点唤醒"
+            statusLabel.textColor = .secondaryLabel
+            micIconView.image = UIImage(systemName: "bolt.fill")
+            micIconView.tintColor = .secondaryLabel
+            levelStack.isHidden = true
+            dictationButton.backgroundColor = .tertiarySystemFill
+            dictationButton.layer.borderWidth = 0
+            updateAudioLevel(0)
+            return
+        }
+
+        isSleeping = false
+        levelStack.isHidden = false
+        dictationButton.layer.borderWidth = 0
+        statusLabel.text = status.statusText.isEmpty ? status.state.shortLabel : status.statusText
         let recording = status.state == .listening || status.state == .capturing
+        statusLabel.textColor = recording ? .systemBackground : .label
+        micIconView.image = UIImage(systemName: recording ? "mic.fill" : "mic")
+        micIconView.tintColor = recording
+            ? UIColor(red: 0.96, green: 0.34, blue: 0.30, alpha: 1.0)
+            : .label
         setRecordingAppearance(recording)
+        updateAudioLevel(status.audioLevel)
     }
 
     func setRestoreVisible(_ visible: Bool) {
@@ -197,22 +232,31 @@ final class VoiceBarView: UIView {
     }
 
     func updateAudioLevel(_ level: Float) {
-        let clamped = max(0, min(1, level))
+        let normalized = max(0, min(1, level))
+        // Center-peaked organic 5-bar envelope; monochrome crisp contrast (no red-on-blue clash).
+        let weights: [Float] = [0.55, 0.85, 1.0, 0.85, 0.55]
+        let thresholds: [Float] = [0.06, 0.18, 0.34, 0.52, 0.72]
+        let activeColor: UIColor = isRecording ? .systemBackground : .label
+        let inactiveColor: UIColor = isRecording
+            ? UIColor.systemBackground.withAlphaComponent(0.32)
+            : .tertiaryLabel
         for (index, bar) in levelBars.enumerated() {
-            let threshold = Float(index + 1) / Float(levelBars.count)
-            let active = clamped >= threshold * 0.55
-            bar.backgroundColor = active
-                ? (isRecording ? .systemRed : .systemBlue)
-                : .tertiaryLabel
-            let h: CGFloat = active ? CGFloat(8 + index * 2) : 6
-            bar.constraints.first { $0.firstAttribute == .height }?.constant = h
+            let active = normalized >= thresholds[index]
+            let height = 5 + CGFloat(normalized * weights[index]) * 18
+            bar.backgroundColor = active ? activeColor : inactiveColor
+            if index < barHeightConstraints.count {
+                barHeightConstraints[index].constant = active ? max(7, height) : 5
+            }
         }
     }
 
     private func updatePolishBadge() {
-        polishButton.alpha = polishEnabled ? 1 : 0.45
-        polishButton.layer.borderWidth = polishEnabled ? 1.5 : 0
-        polishButton.layer.borderColor = UIColor.systemBlue.cgColor
+        var config = polishButton.configuration ?? UIButton.Configuration.filled()
+        config.baseBackgroundColor = polishEnabled ? .label : .tertiarySystemFill
+        config.baseForegroundColor = polishEnabled ? .systemBackground : .secondaryLabel
+        polishButton.configuration = config
+        polishButton.alpha = 1
+        polishButton.layer.borderWidth = 0
     }
 
     private func setRecordingAppearance(_ recording: Bool) {
@@ -221,21 +265,22 @@ final class VoiceBarView: UIView {
         pulseLayer?.removeFromSuperlayer()
         pulseLayer = nil
         if recording {
-            dictationButton.backgroundColor = .systemRed.withAlphaComponent(0.18)
+            // Crisp dark ink pill (white in dark mode) with subtle breathe — zero harsh red/blue clash.
+            dictationButton.backgroundColor = .label
             let pulse = CALayer()
-            pulse.backgroundColor = UIColor.systemRed.withAlphaComponent(0.25).cgColor
+            pulse.backgroundColor = UIColor.label.withAlphaComponent(0.18).cgColor
             pulse.cornerRadius = dictationButton.layer.cornerRadius
             pulse.frame = dictationButton.bounds
             dictationButton.layer.insertSublayer(pulse, at: 0)
             pulseLayer = pulse
             let anim = CABasicAnimation(keyPath: "opacity")
-            anim.fromValue = 0.35
-            anim.toValue = 0.9
-            anim.duration = 0.55
+            anim.fromValue = 0.0
+            anim.toValue = 0.35
+            anim.duration = 0.75
             anim.autoreverses = true
             anim.repeatCount = .infinity
             pulse.add(anim, forKey: "pulse")
-        } else {
+        } else if !isSleeping {
             dictationButton.backgroundColor = .tertiarySystemFill
         }
     }

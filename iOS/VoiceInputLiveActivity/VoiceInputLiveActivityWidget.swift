@@ -39,14 +39,15 @@ struct VoiceInputLiveActivityWidget: Widget {
             } compactLeading: {
                 VoiceLiveActivityIcon(state: context.state.state, large: false)
             } compactTrailing: {
-                if context.state.state.isBusy {
+                if context.state.state == .listening || context.state.state == .capturing {
                     VoiceLiveActivityLevelBar(level: context.state.audioLevel)
-                        .frame(width: 24)
+                        .frame(width: 22, height: 14)
                 } else {
-                    Text(shortStatus(context.state.statusText))
-                        .font(.caption2)
+                    Text(compactBadge(for: context.state.state))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             } minimal: {
                 VoiceLiveActivityIcon(state: context.state.state, large: false)
@@ -54,9 +55,16 @@ struct VoiceInputLiveActivityWidget: Widget {
         }
     }
 
-    private func shortStatus(_ text: String) -> String {
-        if text.count <= 4 { return text }
-        return String(text.prefix(3)) + "…"
+    private func compactBadge(for state: VoiceSessionState) -> String {
+        switch state {
+        case .inactive: return "关闭"
+        case .preparing: return "加载"
+        case .ready: return "待命"
+        case .listening, .capturing: return "听写"
+        case .transcribing: return "识别"
+        case .polishing: return "润色"
+        case .error: return "异常"
+        }
     }
 }
 
@@ -115,11 +123,9 @@ private struct VoiceLiveActivityIcon: View {
     private var tint: Color {
         switch state {
         case .listening, .capturing:
-            return .red
-        case .error:
-            return .orange
-        case .ready:
-            return .blue
+            return Color(red: 0.96, green: 0.34, blue: 0.30)
+        case .ready, .transcribing, .polishing:
+            return .primary
         default:
             return .secondary
         }
@@ -131,17 +137,17 @@ private struct VoiceLiveActivityLevelBar: View {
     let level: Float
 
     var body: some View {
-        GeometryReader { geo in
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<5, id: \.self) { index in
-                    let threshold = Float(index + 1) / 5
-                    let active = level >= threshold * 0.55
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(active ? Color.blue : Color.secondary.opacity(0.35))
-                        .frame(height: active ? CGFloat(6 + index * 2) : 4)
-                }
+        let normalized = max(0, min(1, level))
+        let weights: [Float] = [0.55, 0.85, 1.0, 0.85, 0.55]
+        let thresholds: [Float] = [0.08, 0.22, 0.38, 0.56, 0.74]
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<5, id: \.self) { index in
+                let active = normalized >= thresholds[index]
+                let h = active ? max(5, 4 + CGFloat(normalized * weights[index]) * 10) : 4
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(active ? Color.white : Color.secondary.opacity(0.35))
+                    .frame(width: 2.5, height: h)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
 }

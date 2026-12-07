@@ -8,7 +8,7 @@ final class LiveActivityCoordinator {
     private var activity: Activity<VoiceLiveActivityAttributes>?
     private var lastUpdateAt: Date = .distantPast
     private var lastState: VoiceSessionState?
-    private let minUpdateInterval: TimeInterval = 0.35
+    private let minUpdateInterval: TimeInterval = 0.60
 
     var isActive: Bool {
         #if canImport(ActivityKit)

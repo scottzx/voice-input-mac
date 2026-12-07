@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import LocalLLMKit
+import os
 import SwiftUI
 import UIKit
 import VoiceInputShared
@@ -20,16 +22,93 @@ struct VoiceHistoryItem: Identifiable, Codable, Equatable {
     }
 }
 
+enum VADPausePreset: String, CaseIterable, Identifiable {
+    case snappy
+    case balanced
+    case relaxed
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .snappy: return "干脆 (0.45s)"
+        case .balanced: return "均衡 (0.56s)"
+        case .relaxed: return "长句 (0.72s)"
+        }
+    }
+
+    var hangoverMs: Int {
+        switch self {
+        case .snappy: return 450
+        case .balanced: return 560
+        case .relaxed: return 720
+        }
+    }
+
+    func makeVADConfig() -> EnergyVAD.Config {
+        EnergyVAD.Config(
+            preRollMs: 280,
+            minSpeechMs: 160,
+            hangoverMs: hangoverMs,
+            maxUtteranceMs: 16_000,
+            minUtteranceMs: 280,
+            rearmMs: 900,
+            startMultiplier: 3.3,
+            endMultiplier: 2.1,
+            absStart: 0.012,
+            absEnd: 0.0065
+        )
+    }
+}
+
+enum BackgroundIdleTimeout: Int, CaseIterable, Identifiable {
+    case threeMinutes = 180
+    case fiveMinutes = 300
+    case fifteenMinutes = 900
+    case thirtyMinutes = 1800
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .threeMinutes: return "3 分钟"
+        case .fiveMinutes: return "5 分钟（推荐）"
+        case .fifteenMinutes: return "15 分钟"
+        case .thirtyMinutes: return "30 分钟"
+        }
+    }
+
+    var shortLabel: String {
+        "\(rawValue / 60) 分钟"
+    }
+
+    var seconds: TimeInterval {
+        TimeInterval(rawValue)
+    }
+}
+
 @MainActor
 final class IOSVoiceController: ObservableObject {
     private enum DefaultsKey {
         static let polishEnabled = "ios.polishEnabled"
         static let hotwordsText = "ios.hotwordsText"
         static let history = "ios.voiceHistory"
+        static let vadPreset = "ios.vadPreset"
+        static let idleTimeout = "ios.backgroundIdleTimeout"
     }
+
+    static let recommendedHotwordsText = """
+    m克 => Mac
+    麦克端 => Mac端
+    一界 => 一芥
+    一介 => 一芥
+    灵动导 => 灵动岛
+    玲珑岛 => 灵动岛
+    """
 
     @Published private(set) var state: VoiceSessionState = .inactive
     @Published private(set) var sessionActive = false
+    @Published private(set) var isActivelyListening = false
     @Published private(set) var audioLevel: Float = 0
     @Published private(set) var statusText: String = VoiceSessionState.inactive.shortLabel
     @Published private(set) var errorMessage: String?
@@ -39,10 +118,32 @@ final class IOSVoiceController: ObservableObject {
     @Published var hotwordsText: String {
         didSet { persistPreferences(); syncPolisherConfig() }
     }
+    @Published var vadPreset: VADPausePreset {
+        didSet {
+            VoiceInputAppGroup.sharedDefaults.set(vadPreset.rawValue, forKey: DefaultsKey.vadPreset)
+            pipeline.updateConfig(vadPreset.makeVADConfig())
+        }
+    }
+    @Published var backgroundIdleTimeout: BackgroundIdleTimeout {
+        didSet {
+            VoiceInputAppGroup.sharedDefaults.set(backgroundIdleTimeout.rawValue, forKey: DefaultsKey.idleTimeout)
+            audioCapture.idleTimeout = backgroundIdleTimeout.seconds
+            if sessionActive {
+                audioCapture.noteExternalActivity()
+            }
+        }
+    }
     @Published private(set) var trialRawText = ""
     @Published private(set) var trialFinalText = ""
+    @Published private(set) var livePreviewText: String = ""
     @Published private(set) var history: [VoiceHistoryItem] = []
     @Published private(set) var modelsReady = false
+    @Published private(set) var activeMicRoute: String = "未启动"
+    @Published private(set) var memoryFootprintMB: Int = 0
+    @Published private(set) var availableMemoryMB: Int = 0
+    @Published private(set) var llmLoaded: Bool = false
+    @Published private(set) var runtimeLogs: [String] = []
+    @Published var isWakeSheetPresented: Bool = false
 
     let modelManager = IOSModelManager()
 
@@ -50,24 +151,52 @@ final class IOSVoiceController: ObservableObject {
     private let llamaEngine = LlamaEngine()
     private var polisher: TextPolisher
     private let pipeline = AudioPipeline()
+    private let dictationEngine: DictationSessionEngine
     private let audioCapture = IOSAudioCapture()
     private let ipcStore = VoiceIPCStore.shared
     private let darwinBridge = DarwinNotificationBridge()
     private let liveActivity = LiveActivityCoordinator()
+    private let logger = Logger(subsystem: "work.1agents.VoiceInput", category: "VoiceController")
 
-    private let transcribeQueue = DispatchQueue(label: "voice.input.ios.transcribe", qos: .userInitiated)
+    private let modelLoadQueue = DispatchQueue(label: "voice.input.ios.modelload", qos: .userInitiated)
+    private let captureArmed = LockedFlag()
     private var isListening = false
     private var trialDictationActive = false
-    private var pendingUtterances = 0
-    private var utteranceDeliveryChain: Task<Void, Never>?
-    private var modelsLoaded = false
+    private var isActivating = false
+    private var isAppInForeground = true
+    private var lastActivatedAt: Date = .distantPast
+    private var lastSpeechActivityAt: Date = .distantPast
+    private var llmPreloadTask: Task<Void, Never>?
+    private var heartbeatTimer: Timer?
+    private var lastIPCPublishAt: Date = .distantPast
+    private var lastLevelUIUpdateAt: Date = .distantPast
+    private var lastPublishedState: VoiceSessionState = .inactive
+    private var lastPublishedPreview: String = ""
+
+    private static let minAvailableMBForLLM = 350
+    private static let autoPauseListeningSilence: TimeInterval = 8.0
 
     init() {
         let defaults = VoiceInputAppGroup.sharedDefaults
         let initialPolishEnabled = defaults.object(forKey: DefaultsKey.polishEnabled) as? Bool ?? true
-        let initialHotwords = defaults.string(forKey: DefaultsKey.hotwordsText) ?? ""
+        let storedHotwords = defaults.string(forKey: DefaultsKey.hotwordsText)
+        let initialHotwords: String
+        if let storedHotwords, !storedHotwords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            initialHotwords = storedHotwords
+        } else if storedHotwords == nil {
+            initialHotwords = Self.recommendedHotwordsText
+        } else {
+            initialHotwords = ""
+        }
+        let initialPreset = defaults.string(forKey: DefaultsKey.vadPreset)
+            .flatMap(VADPausePreset.init(rawValue:)) ?? .balanced
+        let storedIdleRaw = defaults.integer(forKey: DefaultsKey.idleTimeout)
+        let initialIdleTimeout = BackgroundIdleTimeout(rawValue: storedIdleRaw) ?? .fiveMinutes
         polishEnabled = initialPolishEnabled
         hotwordsText = initialHotwords
+        vadPreset = initialPreset
+        backgroundIdleTimeout = initialIdleTimeout
+        audioCapture.idleTimeout = initialIdleTimeout.seconds
         if let data = defaults.data(forKey: DefaultsKey.history),
            let decoded = try? JSONDecoder().decode([VoiceHistoryItem].self, from: data) {
             history = Array(decoded.prefix(40))
@@ -79,11 +208,28 @@ final class IOSVoiceController: ObservableObject {
         config.hotwordsText = initialHotwords
         config.autoPolishDictation = true
         config.localPromptStyle = .auto
-        polisher = TextPolisher(config: config, localBackend: llamaEngine)
+        let initialPolisher = TextPolisher(config: config, localBackend: llamaEngine)
+        polisher = initialPolisher
+        dictationEngine = DictationSessionEngine(
+            pipeline: pipeline,
+            transcriber: transcriber,
+            polisher: initialPolisher
+        )
+
+        // Balanced VAD defaults aligned with macOS so natural conversational breaths stay
+        // in complete sentences instead of fragmenting into 1-2s pieces.
+        pipeline.updateConfig(initialPreset.makeVADConfig())
+
+        wireDictationEngine()
 
         audioCapture.onIdleTimeout = { [weak self] in
             Task { @MainActor in
                 self?.handleIdleTimeout()
+            }
+        }
+        audioCapture.onLog = { [weak self] message in
+            Task { @MainActor in
+                self?.log(message)
             }
         }
 
@@ -94,21 +240,34 @@ final class IOSVoiceController: ObservableObject {
         }
 
         syncPolisherConfig()
-        publishStatus(forceLiveActivity: true)
+        refreshMemoryStats()
+        publishStatus(force: true)
     }
 
     deinit {
+        heartbeatTimer?.invalidate()
         darwinBridge.stopAll()
     }
 
     func onAppear() {
         modelManager.refreshAllStatuses()
         modelsReady = modelManager.asrStatus.isReady
+        refreshMemoryStats()
+        consumePendingWakeIfNeeded()
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
         if phase == .active {
-            publishStatus()
+            isAppInForeground = true
+            modelManager.refreshAllStatuses()
+            modelsReady = modelManager.asrStatus.isReady
+            refreshMemoryStats()
+            publishStatus(force: true)
+            consumePendingWakeIfNeeded()
+        } else if phase == .background {
+            isAppInForeground = false
+            // Dismiss the wake overlay automatically once the user switches back to their target app.
+            isWakeSheetPresented = false
         }
     }
 
@@ -116,18 +275,30 @@ final class IOSVoiceController: ObservableObject {
         guard url.scheme?.lowercased() == VoiceInputAppGroup.urlScheme else { return }
         switch url.host?.lowercased() {
         case "activate":
+            _ = ipcStore.consumePendingWakeRequest()
             let listen = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?
                 .contains(where: {
                     ($0.name == "listen" || $0.name == "autostart")
                         && ($0.value == "1" || $0.value?.lowercased() == "true")
                 }) ?? false
+            log("收到键盘唤醒跳转：activate(listen=\(listen))")
+            isWakeSheetPresented = true
             Task { await activateSession(beginListening: listen) }
         case "stop":
+            log("收到 URL 指令：stop")
+            isWakeSheetPresented = false
             stopSession()
         default:
             break
         }
+    }
+
+    private func consumePendingWakeIfNeeded() {
+        guard !sessionActive, !isActivating, ipcStore.consumePendingWakeRequest() else { return }
+        log("检测到键盘唤醒标记，自动开启后台语音")
+        isWakeSheetPresented = true
+        Task { await activateSession(beginListening: true) }
     }
 
     // MARK: - Session controls
@@ -141,75 +312,128 @@ final class IOSVoiceController: ObservableObject {
     }
 
     func activateSession(beginListening: Bool) async {
+        guard !isActivating else { return }
+        isActivating = true
+        defer { isActivating = false }
+
         errorMessage = nil
         setState(.preparing, status: VoiceSessionState.preparing.shortLabel)
+        publishStatus(force: true)
         audioCapture.noteExternalActivity()
 
         guard await IOSAudioCapture.requestMicrophoneAccess() else {
             errorMessage = "需要麦克风权限才能使用离线语音输入。"
-            setState(.error, status: VoiceSessionState.error.shortLabel)
+            log("麦克风权限未授权")
+            setState(.error, status: "需要麦克风权限")
+            publishStatus(force: true)
             return
         }
 
         modelManager.refreshAllStatuses()
         guard modelManager.asrStatus.isReady, let asrURL = modelManager.asrStatus.fileURL else {
             errorMessage = "请先下载 SenseVoice 识别模型。"
-            setState(.error, status: VoiceSessionState.error.shortLabel)
+            log("启动中止：SenseVoice 模型未就绪")
+            setState(.error, status: "请先下载识别模型")
+            publishStatus(force: true)
             return
         }
 
         do {
+            // Load SenseVoice OFF MainActor so the iOS UI stays responsive while Metal shaders compile.
             if !transcriber.loaded {
-                try transcriber.load(modelURL: asrURL)
+                let t0 = Date()
+                log("后台加载 SenseVoice 模型…")
+                try await loadTranscriberOffMainActor(modelURL: asrURL)
+                let dt = Int(Date().timeIntervalSince(t0) * 1000)
+                refreshMemoryStats()
+                log("SenseVoice 加载完成（\(dt)ms，后端 \(transcriber.backendName)，内存 \(memoryFootprintMB)MB / 剩 \(availableMemoryMB)MB）")
             }
-            if polishEnabled, modelManager.llmStatus.isReady {
-                try await llamaEngine.ensureLoaded(modelPath: modelManager.llmModelURL.path)
-            }
-            modelsLoaded = true
             modelsReady = true
 
+            // Start microphone capture immediately so user can speak without waiting for Qwen3 preload.
             try audioCapture.start { [weak self] samples in
-                Task { @MainActor in
-                    self?.handlePCM(samples)
-                }
+                self?.handlePCMOffMainActor(samples)
             }
+            activeMicRoute = "\(audioCapture.activeInputDescription) · \(Int(audioCapture.activeSampleRate))Hz"
             sessionActive = true
+            lastActivatedAt = Date()
+            lastSpeechActivityAt = Date()
+            startHeartbeat()
             liveActivity.startIfNeeded(polishEnabled: polishEnabled)
 
             if beginListening || trialDictationActive {
                 beginListeningMode()
             } else {
-                isListening = false
+                setListeningFlags(listening: false, trial: false)
                 setState(.ready, status: VoiceSessionState.ready.shortLabel)
             }
-            publishStatus(forceLiveActivity: true)
+            refreshMemoryStats()
+            publishStatus(force: true)
+
+            // Preload Qwen3-0.6B asynchronously in background (guarding against low memory).
+            if polishEnabled, modelManager.llmStatus.isReady, !llamaEngine.status.isLoaded {
+                scheduleBackgroundLLMPreload()
+            }
         } catch {
             errorMessage = error.localizedDescription
+            log("启动失败：\(error.localizedDescription)")
+            setListeningFlags(listening: false, trial: false)
             setState(.error, status: VoiceSessionState.error.shortLabel)
             sessionActive = false
+            publishStatus(force: true)
         }
     }
 
     func stopSession() {
-        isListening = false
-        trialDictationActive = false
-        pendingUtterances = 0
+        stopHeartbeat()
+        llmPreloadTask?.cancel()
+        llmPreloadTask = nil
+        dictationEngine.resetStreamingState(clearPendingCount: true)
+        livePreviewText = ""
+        setListeningFlags(listening: false, trial: false)
+        audioLevel = 0
         pipeline.reset()
         audioCapture.deactivateSession()
+        activeMicRoute = "已停止"
         liveActivity.endImmediately()
         sessionActive = false
-        modelsLoaded = transcriber.loaded
         setState(.inactive, status: VoiceSessionState.inactive.shortLabel)
-        publishStatus(forceLiveActivity: true)
+        refreshMemoryStats()
+        log("语音会话已停止（内存 \(memoryFootprintMB)MB / 剩 \(availableMemoryMB)MB）")
+        publishStatus(force: true)
+    }
+
+    private func startHeartbeat() {
+        stopHeartbeat()
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.sessionActive else { return }
+                self.publishStatus(force: true)
+            }
+        }
+    }
+
+    private func stopHeartbeat() {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+    }
+
+    func toggleTrialDictation() {
+        if isActivelyListening {
+            stopTrialDictation()
+        } else {
+            startTrialDictation()
+        }
     }
 
     func startTrialDictation() {
-        trialDictationActive = true
         trialRawText = ""
         trialFinalText = ""
         if sessionActive {
+            setListeningFlags(listening: true, trial: true)
             beginListeningMode()
         } else {
+            setListeningFlags(listening: false, trial: true)
             Task { await activateSession(beginListening: true) }
         }
     }
@@ -219,182 +443,289 @@ final class IOSVoiceController: ObservableObject {
         stopDictation()
     }
 
+    // MARK: - Background model loaders
+
+    private func loadTranscriberOffMainActor(modelURL: URL) async throws {
+        let transcriber = self.transcriber
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            modelLoadQueue.async {
+                do {
+                    try transcriber.load(modelURL: modelURL)
+                    cont.resume(returning: ())
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func scheduleBackgroundLLMPreload() {
+        guard llmPreloadTask == nil else { return }
+        let modelPath = modelManager.llmModelURL.path
+        llmPreloadTask = Task { @MainActor [weak self] in
+            defer { self?.llmPreloadTask = nil }
+            guard let self else { return }
+            self.refreshMemoryStats()
+            guard self.availableMemoryMB >= Self.minAvailableMBForLLM else {
+                self.log("跳过预加载 Qwen3：剩余可用内存仅 \(self.availableMemoryMB)MB（低于 \(Self.minAvailableMBForLLM)MB 安全阈值）")
+                return
+            }
+            let t0 = Date()
+            self.log("后台预加载 Qwen3-0.6B 润色模型…")
+            do {
+                try await self.llamaEngine.ensureLoaded(modelPath: modelPath)
+                let dt = Int(Date().timeIntervalSince(t0) * 1000)
+                self.llmLoaded = self.llamaEngine.status.isLoaded
+                self.refreshMemoryStats()
+                self.log("Qwen3 加载完成（\(dt)ms，双模型常驻内存 \(self.memoryFootprintMB)MB / 剩 \(self.availableMemoryMB)MB）")
+            } catch {
+                self.llmLoaded = self.llamaEngine.status.isLoaded
+                self.log("Qwen3 预加载失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
     // MARK: - IPC
 
     private func consumeIPCCommand() {
         guard let command = ipcStore.consumePendingCommand() else { return }
-        audioCapture.noteExternalActivity()
         switch command.action {
         case .startDictation:
+            audioCapture.noteExternalActivity()
             if !sessionActive {
                 Task { await activateSession(beginListening: true) }
             } else {
                 beginListeningMode()
             }
         case .stopDictation:
-            stopDictation()
+            audioCapture.noteExternalActivity()
+            stopDictation(reason: "用户手动或发送后停止听写")
         case .stopSession:
             stopSession()
         case .setPolishEnabled:
+            audioCapture.noteExternalActivity()
             if let value = command.boolValue {
                 polishEnabled = value
-                publishStatus()
+                publishStatus(force: true)
             }
+        case .keyboardAppeared:
+            guard sessionActive else { return }
+            audioCapture.noteExternalActivity()
+        case .keyboardDismissed:
+            guard sessionActive,
+                  !isAppInForeground,
+                  !trialDictationActive,
+                  Date().timeIntervalSince(lastActivatedAt) >= 5.0 else {
+                return
+            }
+            // Stop active dictation immediately so ambient speech isn't transcribed,
+            // while keeping the background audio session alive until the user's configured
+            // silent-shutdown timeout elapses (avoiding frequent wake-up jumps).
+            if isListening {
+                stopDictation(reason: "键盘收起自动停听（后台按 \(backgroundIdleTimeout.shortLabel) 静默兜底）")
+            }
+        }
+    }
+
+    private func wireDictationEngine() {
+        dictationEngine.hotwordsProvider = { [weak self] in
+            self?.hotwordsText ?? ""
+        }
+        dictationEngine.shouldPolishProvider = { [weak self] afterHotwords in
+            guard let self else { return false }
+            self.syncPolisherConfig()
+            return self.polishEnabled
+                && self.polisher.config.isConfigured
+                && self.modelManager.llmStatus.isReady
+                && afterHotwords.count >= TextPolisher.autoPolishMinChars
+        }
+        dictationEngine.preparePolisherBeforeRun = { [weak self] in
+            guard let self else { return false }
+            if !self.llamaEngine.status.isLoaded {
+                self.refreshMemoryStats()
+                guard self.availableMemoryMB >= Self.minAvailableMBForLLM else {
+                    self.log("内存偏紧（剩 \(self.availableMemoryMB)MB），本次跳过润色保留原文")
+                    return false
+                }
+                do {
+                    try await self.llamaEngine.ensureLoaded(modelPath: self.modelManager.llmModelURL.path)
+                    self.llmLoaded = self.llamaEngine.status.isLoaded
+                } catch {
+                    self.log("Qwen3 加载失败，保留原文：\(error.localizedDescription)")
+                    return false
+                }
+            }
+            self.syncPolisherConfig()
+            return true
+        }
+        dictationEngine.onASRCompleted = { [weak self] seconds, asrMs in
+            self?.log(String(format: "ASR 完成（%.1fs 音频，耗时 %dms）", seconds, asrMs))
+        }
+        dictationEngine.onLog = { [weak self] msg in
+            self?.log(msg)
+        }
+        dictationEngine.onPhaseEvent = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .speechStart:
+                self.livePreviewText = ""
+                self.setState(.capturing, status: VoiceSessionState.capturing.shortLabel)
+                self.publishStatus(force: true)
+            case .discardedShort:
+                self.livePreviewText = ""
+                if self.dictationEngine.pendingUtterances == 0 {
+                    self.setState(.listening, status: VoiceSessionState.listening.shortLabel)
+                    self.publishStatus(force: true)
+                }
+            case .transcribingStarted:
+                self.livePreviewText = ""
+                self.setState(.transcribing, status: VoiceSessionState.transcribing.shortLabel)
+                self.publishStatus(force: true)
+            case .polishingStarted:
+                self.setState(.polishing, status: VoiceSessionState.polishing.shortLabel)
+                self.publishStatus(force: true)
+            case .asrFailed(let error):
+                self.errorMessage = error.localizedDescription
+                self.log("ASR 识别失败：\(error.localizedDescription)")
+                self.setState(.error, status: "识别失败")
+                self.publishStatus(force: true)
+            case .utteranceIdle:
+                self.restorePhaseAfterUtterance()
+            }
+        }
+        dictationEngine.onUtteranceUpdate = { [weak self] update in
+            self?.handleSharedUtteranceUpdate(update)
+        }
+    }
+
+    private func handleSharedUtteranceUpdate(_ update: UtteranceUpdate) {
+        let ipcStage: VoiceIPCResult.Stage
+        switch update.stage {
+        case .partial: ipcStage = .partial
+        case .draft: ipcStage = .draft
+        case .final: ipcStage = .final
+        }
+
+        let ipcResult = VoiceIPCResult(
+            utteranceId: update.utteranceId,
+            stage: ipcStage,
+            rawASR: update.rawASR,
+            finalText: update.text,
+            usedLLM: update.usedLLM
+        )
+        ipcStore.writeResult(ipcResult, notify: true)
+
+        switch update.stage {
+        case .partial:
+            livePreviewText = update.text
+            if trialDictationActive {
+                trialRawText = update.text
+            }
+        case .draft:
+            trialRawText = update.rawASR
+            trialFinalText = update.text
+        case .final:
+            lastSpeechActivityAt = Date()
+            if let dt = update.polishLatencyMs {
+                refreshMemoryStats()
+                log("Qwen3 润色完成（\(dt)ms，usedLLM=\(update.usedLLM)，内存 \(memoryFootprintMB)MB）")
+            }
+            if !update.text.isEmpty {
+                trialRawText = update.rawASR
+                trialFinalText = update.text
+                appendHistory(rawASR: update.rawASR, finalText: update.text, usedLLM: update.usedLLM)
+            }
+            publishStatus(force: true)
         }
     }
 
     private func beginListeningMode() {
         guard sessionActive else { return }
-        isListening = true
+        dictationEngine.resetStreamingState()
+        livePreviewText = ""
+        lastSpeechActivityAt = Date()
+        setListeningFlags(listening: true, trial: trialDictationActive)
         pipeline.reset()
         audioCapture.noteExternalActivity()
         setState(.listening, status: VoiceSessionState.listening.shortLabel)
-        publishStatus(forceLiveActivity: true)
+        publishStatus(force: true)
     }
 
-    private func stopDictation() {
+    private func stopDictation(reason: String? = nil) {
         guard sessionActive else { return }
-        audioCapture.noteExternalActivity()
-        isListening = false
-        pipeline.flush { [weak self] event in
-            Task { @MainActor in
-                guard let self else { return }
-                if case .speechEnd(let pcm) = event {
-                    self.enqueueUtterance(pcm)
-                } else if self.pendingUtterances == 0 {
-                    self.restorePhaseAfterUtterance()
-                }
-            }
+        if let reason {
+            log(reason)
         }
+        livePreviewText = ""
+        setListeningFlags(listening: false, trial: false)
+        audioLevel = 0
+        dictationEngine.flushActiveSpeech()
     }
 
     private func handleIdleTimeout() {
         guard sessionActive else { return }
+        log("静默超过 \(backgroundIdleTimeout.shortLabel)，自动释放后台麦克风与灵动岛")
         stopSession()
     }
 
-    // MARK: - Audio / VAD
+    private func setListeningFlags(listening: Bool, trial: Bool) {
+        isListening = listening
+        trialDictationActive = trial
+        isActivelyListening = listening
+        captureArmed.set(listening || trial)
+    }
 
-    private func handlePCM(_ samples: [Float]) {
-        guard sessionActive else { return }
-        guard isListening || trialDictationActive else { return }
+    // MARK: - Audio / VAD (runs off MainActor until snapshot UI update)
+
+    private nonisolated func handlePCMOffMainActor(_ samples: [Float]) {
+        guard captureArmed.get() else { return }
 
         pipeline.process(samples) { [weak self] snapshot in
-            Task { @MainActor in
-                self?.applyAudioSnapshot(snapshot)
-            }
-        }
-    }
-
-    private func applyAudioSnapshot(_ snapshot: AudioPipeline.Snapshot) {
-        audioLevel = snapshot.rms
-        audioCapture.noteAudioActivity(rms: snapshot.rms, inSpeech: snapshot.inSpeech)
-        publishStatus()
-
-        for event in snapshot.events {
-            handleVADEvent(event)
-        }
-        let voiceActive = snapshot.inSpeech || snapshot.voiceLikely
-        if snapshot.events.isEmpty, voiceActive, state == .listening || state == .transcribing {
-            setState(.capturing, status: VoiceSessionState.capturing.shortLabel)
-        }
-    }
-
-    private func handleVADEvent(_ event: EnergyVAD.Event) {
-        switch event {
-        case .speechStart:
-            setState(.capturing, status: VoiceSessionState.capturing.shortLabel)
-        case .discardedShort:
-            break
-        case .speechEnd(let pcm):
-            enqueueUtterance(pcm)
-        }
-    }
-
-    private func enqueueUtterance(_ pcm: [Float]) {
-        pendingUtterances += 1
-        setState(.transcribing, status: VoiceSessionState.transcribing.shortLabel)
-        publishStatus(forceLiveActivity: true)
-
-        transcribeQueue.async { [weak self] in
-            let result: Result<String, Error>
-            do {
-                result = .success(try self?.transcriber.transcribe(pcm) ?? "")
-            } catch {
-                result = .failure(error)
-            }
-            Task { @MainActor in
-                self?.finishUtterance(result)
-            }
-        }
-    }
-
-    private func finishUtterance(_ result: Result<String, Error>) {
-        let previous = utteranceDeliveryChain
-        utteranceDeliveryChain = Task { @MainActor [weak self] in
-            if let previous { await previous.value }
             guard let self else { return }
-            defer {
-                self.pendingUtterances = max(0, self.pendingUtterances - 1)
-                self.restorePhaseAfterUtterance()
-            }
-            switch result {
-            case .failure(let error):
-                self.errorMessage = error.localizedDescription
-                self.setState(.error, status: "识别失败")
-            case .success(let text):
-                await self.deliverPipeline(for: text)
+            self.audioCapture.noteAudioActivity(rms: snapshot.rms, inSpeech: snapshot.inSpeech)
+            let hasEvents = !snapshot.events.isEmpty
+            Task { @MainActor in
+                self.applyAudioSnapshot(snapshot, hasEvents: hasEvents)
             }
         }
     }
 
-    private func deliverPipeline(for rawASR: String) async {
-        guard TextCleanup.isUseful(rawASR) else { return }
-        syncPolisherConfig()
-        let trimmedASR = rawASR.trimmingCharacters(in: .whitespacesAndNewlines)
-        let afterHotwords = HotwordDictionary.apply(trimmedASR, rawRules: hotwordsText)
-
-        let shouldPolish = polishEnabled
-            && polisher.config.isConfigured
-            && modelManager.llmStatus.isReady
-            && afterHotwords.count >= TextPolisher.autoPolishMinChars
-
-        if shouldPolish {
-            setState(.polishing, status: VoiceSessionState.polishing.shortLabel)
-            publishStatus(forceLiveActivity: true)
-            if !llamaEngine.status.isLoaded {
-                do {
-                    try await llamaEngine.ensureLoaded(modelPath: modelManager.llmModelURL.path)
-                } catch {
-                    commitResult(rawASR: trimmedASR, finalText: afterHotwords, usedLLM: false)
-                    return
-                }
-            }
-            syncPolisherConfig()
-            do {
-                let outcome = try await polisher.polishWithGuardrails(trimmedASR)
-                commitResult(rawASR: trimmedASR, finalText: outcome.text, usedLLM: outcome.usedLLM)
-            } catch {
-                commitResult(rawASR: trimmedASR, finalText: afterHotwords, usedLLM: false)
-            }
-        } else {
-            commitResult(rawASR: trimmedASR, finalText: afterHotwords, usedLLM: false)
+    private func applyAudioSnapshot(_ snapshot: AudioPipeline.Snapshot, hasEvents: Bool) {
+        let now = Date()
+        let normalizedLevel = VoiceAudioLevel.normalize(rms: snapshot.rms)
+        if hasEvents || now.timeIntervalSince(lastLevelUIUpdateAt) >= 0.05 {
+            // Fast attack, smooth decay so waveform bars look responsive instead of jittery.
+            audioLevel = normalizedLevel >= audioLevel
+                ? normalizedLevel
+                : max(normalizedLevel, audioLevel * 0.72)
+            lastLevelUIUpdateAt = now
         }
-    }
 
-    private func commitResult(rawASR: String, finalText: String, usedLLM: Bool) {
-        let ipcResult = VoiceIPCResult(rawASR: rawASR, finalText: finalText, usedLLM: usedLLM)
-        ipcStore.writeResult(ipcResult, notify: true)
+        if snapshot.inSpeech || !snapshot.events.isEmpty {
+            lastSpeechActivityAt = now
+        }
+        if snapshot.events.isEmpty, snapshot.inSpeech, state == .listening || state == .transcribing {
+            setState(.capturing, status: VoiceSessionState.capturing.shortLabel)
+        }
+        dictationEngine.handleAudioSnapshot(snapshot, now: now)
 
-        trialRawText = rawASR
-        trialFinalText = finalText
-        appendHistory(rawASR: rawASR, finalText: finalText, usedLLM: usedLLM)
-        publishStatus(forceLiveActivity: true)
+        // Automatically pause active listening after 8s of silence in external apps so
+        // ambient voices aren't accidentally transcribed; user taps once to resume.
+        if isListening,
+           !trialDictationActive,
+           !snapshot.inSpeech,
+           dictationEngine.pendingUtterances == 0,
+           now.timeIntervalSince(lastSpeechActivityAt) >= Self.autoPauseListeningSilence {
+            stopDictation(reason: "静默 \(Int(Self.autoPauseListeningSilence))s 自动暂停听写（轻点即可再录）")
+            return
+        }
+        publishStatus(force: false)
     }
 
     private func restorePhaseAfterUtterance() {
         guard sessionActive else {
             setState(.inactive, status: VoiceSessionState.inactive.shortLabel)
+            publishStatus(force: true)
             return
         }
         if isListening || trialDictationActive {
@@ -402,27 +733,39 @@ final class IOSVoiceController: ObservableObject {
         } else {
             setState(.ready, status: VoiceSessionState.ready.shortLabel)
         }
-        publishStatus()
+        publishStatus(force: true)
     }
 
-    // MARK: - Status / persistence
+    // MARK: - Status / Diagnostics / Persistence
 
     private func setState(_ newState: VoiceSessionState, status: String? = nil) {
         state = newState
         statusText = status ?? newState.shortLabel
     }
 
-    private func publishStatus(forceLiveActivity: Bool = false) {
+    private func publishStatus(force: Bool = false) {
+        let now = Date()
+        let stateChanged = lastPublishedState != state
+        let previewChanged = lastPublishedPreview != livePreviewText
+        let minInterval: TimeInterval = (state == .listening || state == .capturing) ? 0.10 : 0.35
+        if !force, !stateChanged, !previewChanged, now.timeIntervalSince(lastIPCPublishAt) < minInterval {
+            return
+        }
+        lastIPCPublishAt = now
+        lastPublishedState = state
+        lastPublishedPreview = livePreviewText
+
         modelsReady = modelManager.asrStatus.isReady && transcriber.loaded
         let snapshot = VoiceIPCStatusSnapshot(
             sessionActive: sessionActive,
             state: state,
             audioLevel: audioLevel,
             statusText: statusText,
+            livePreviewText: livePreviewText.isEmpty ? nil : livePreviewText,
             polishEnabled: polishEnabled,
             modelsReady: modelsReady,
             errorMessage: errorMessage,
-            updatedAt: Date()
+            updatedAt: now
         )
         ipcStore.writeStatus(snapshot, notify: true)
         liveActivity.update(
@@ -430,8 +773,46 @@ final class IOSVoiceController: ObservableObject {
             statusText: statusText,
             audioLevel: audioLevel,
             polishEnabled: polishEnabled,
-            force: forceLiveActivity
+            force: stateChanged
         )
+    }
+
+    func refreshMemoryStats() {
+        memoryFootprintMB = Self.currentPhysFootprintMB()
+        availableMemoryMB = Int(os_proc_available_memory() / (1024 * 1024))
+        llmLoaded = llamaEngine.status.isLoaded
+    }
+
+    private static func currentPhysFootprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kerr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        guard kerr == KERN_SUCCESS else { return 0 }
+        return Int(info.phys_footprint / (1024 * 1024))
+    }
+
+    private func log(_ message: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let line = "[\(formatter.string(from: Date()))] \(message)"
+        logger.info("\(line, privacy: .public)")
+        runtimeLogs.insert(line, at: 0)
+        if runtimeLogs.count > 60 {
+            runtimeLogs = Array(runtimeLogs.prefix(60))
+        }
+        let text = runtimeLogs.reversed().joined(separator: "\n") + "\n"
+        let logURL = VoiceInputAppGroup.ipcDirectoryURL.appendingPathComponent("runtime.log")
+        try? FileManager.default.createDirectory(at: VoiceInputAppGroup.ipcDirectoryURL, withIntermediateDirectories: true)
+        try? text.write(to: logURL, atomically: true, encoding: .utf8)
+        if let libLogs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Logs", isDirectory: true) {
+            try? FileManager.default.createDirectory(at: libLogs, withIntermediateDirectories: true)
+            try? text.write(to: libLogs.appendingPathComponent("runtime.log"), atomically: true, encoding: .utf8)
+        }
     }
 
     private func syncPolisherConfig() {
@@ -464,7 +845,48 @@ final class IOSVoiceController: ObservableObject {
         persistPreferences()
     }
 
+    var hotwordRuleCount: Int {
+        HotwordDictionary.parse(hotwordsText).count
+    }
+
+    func addHotwordRule(wrong: String, correct: String) {
+        let w = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = correct.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !w.isEmpty, !c.isEmpty, w != c else { return }
+        var rules = HotwordDictionary.parse(hotwordsText)
+        rules.removeAll { $0.wrong == w }
+        rules.append(HotwordRule(wrong: w, correct: c))
+        hotwordsText = HotwordDictionary.format(rules)
+        log("新增纠偏热词：\(w) => \(c)")
+    }
+
+    func restoreRecommendedHotwords() {
+        var rules = HotwordDictionary.parse(hotwordsText)
+        let recommended = HotwordDictionary.parse(Self.recommendedHotwordsText)
+        for rule in recommended where !rules.contains(where: { $0.wrong == rule.wrong }) {
+            rules.append(rule)
+        }
+        hotwordsText = HotwordDictionary.format(rules)
+    }
+
     func copyToPasteboard(_ text: String) {
         UIPasteboard.general.string = text
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func get() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: Bool) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
     }
 }

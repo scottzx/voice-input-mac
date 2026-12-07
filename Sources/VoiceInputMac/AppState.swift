@@ -17,8 +17,12 @@ final class AppState: ObservableObject {
 
     static let shared = AppState()
 
-    @Published var phase: Phase = .idle
-    @Published var statusLine = "空闲"
+    @Published var phase: Phase = .idle {
+        didSet { emitBridgePhaseIfNeeded() }
+    }
+    @Published var statusLine = "空闲" {
+        didSet { emitBridgePhaseIfNeeded() }
+    }
     @Published var lastTranscript = ""
     @Published var errorMessage: String?
     @Published var modelReady = false
@@ -48,7 +52,10 @@ final class AppState: ObservableObject {
     @Published private(set) var traceCount = 0
     @Published private(set) var suggestedHotwords: [HotwordRule] = []
     @Published private(set) var listenMode: ListenMode = .off
+    @Published private(set) var activeBridgeSessionId: String?
     @Published var recordingKeyChoice: RecordingKeyChoice = .fn
+
+    var suppressHUD: Bool { activeBridgeSessionId != nil }
 
     enum RecordingKeyChoice: String, CaseIterable, Identifiable {
         case fn = "fn"
@@ -89,19 +96,32 @@ final class AppState: ObservableObject {
     private let pipeline = AudioPipeline()
     private let localLLMEngine = LlamaEngine()
     private lazy var polisher = TextPolisher(localBackend: localLLMEngine)
+    private lazy var dictationEngine = DictationSessionEngine(
+        pipeline: pipeline,
+        transcriber: transcriber,
+        polisher: polisher
+    )
+    private let inlineEditor = InlineUtteranceEditor()
+    private var inlineUtteranceGlue: [String: String] = [:]
+    private var inlineTargetBundleID: String?
+    private var lastInlineEditAt: Date = .distantPast
     private let correctionCollector = CorrectionCollector()
     private let traceLogger = PolishTraceLogger()
     private var observationBaselineWork: DispatchWorkItem?
     private var observationFollowUpWork: DispatchWorkItem?
     private var localLLMPrepareTask: Task<Void, Never>?
-    private var utteranceDeliveryChain: Task<Void, Never>?
-    private let transcribeQueue = DispatchQueue(label: "voice.input.transcribe", qos: .userInitiated)
     private var lastPasted = ""
     private var stopRequested = false
-    private var pendingUtterances = 0
     private var speaking = false
     private var lastVoiceActiveAt = Date.distantPast
     private let inputWatcher = AudioInputWatcher()
+    private let bridgeServer = LocalBridgeServer()
+    private var bridgeAudioFromClient = false
+    private var bridgeLastPasted = ""
+    private var bridgeUtteranceGlue: [String: String] = [:]
+    private var bridgeLastActivityAt: Date = .distantPast
+    private var bridgeWatchdogTask: Task<Void, Never>?
+    private var bridgeBrokerQueue: Task<Void, Never>?
     private var missingInputSince: Date?
     private var polishSession = 0
     private static let recordingKeyChoiceKey = "recordingKeyChoice"
@@ -110,6 +130,7 @@ final class AppState: ObservableObject {
     private static let polisherKey = "polisherConfig"
     private static let missingInputGrace: TimeInterval = 2.0
     private static let uncommittedVoiceGrace: TimeInterval = 0.45
+    private static let bridgeIdleTimeout: TimeInterval = 35.0
 
     var isArmed: Bool {
         switch phase {
@@ -150,6 +171,7 @@ final class AppState: ObservableObject {
 
     func bootstrap() {
         loadPolisherConfig()
+        wireDictationEngine()
         let savedKey = UserDefaults.standard.string(forKey: Self.recordingKeyChoiceKey)
         recordingKeyChoice = savedKey.flatMap(RecordingKeyChoice.init(rawValue:)) ?? .fn
         registerRecordingHotkey()
@@ -181,6 +203,7 @@ final class AppState: ObservableObject {
         inputWatcher.start { [weak self] in
             Task { @MainActor in self?.handleInputDevicesChanged() }
         }
+        startLocalBridge()
     }
 
     func updatePolisherConfig(_ config: PolisherConfig) {
@@ -682,17 +705,17 @@ final class AppState: ObservableObject {
         let deviceReappeared = oldSelected == selectedInputUID
             && !selectedInputUID.isEmpty
             && oldDeviceID != newDeviceID
-        guard isArmed, !stopRequested, phase != .preparing else { return }
+        guard isArmed, !stopRequested, phase != .preparing, !bridgeAudioFromClient else { return }
         if selectedLost || deviceReappeared || (usingDefault && defaultChanged) {
             restartCaptureKeepingUI()
         }
     }
 
     private func restartCaptureKeepingUI() {
-        guard isArmed, !stopRequested, phase != .preparing else { return }
+        guard isArmed, !stopRequested, phase != .preparing, !bridgeAudioFromClient else { return }
         do {
             try startCapture()
-            if pendingUtterances > 0 {
+            if dictationEngine.pendingUtterances > 0 {
                 phase = .transcribing
                 statusLine = "识别中"
             } else {
@@ -781,6 +804,7 @@ final class AppState: ObservableObject {
             phase = .error
             statusLine = "缺少模型"
             listenMode = .off
+            failBridgeSessionIfNeeded(message: errorMessage ?? TranscriberError.modelMissing.localizedDescription)
             return
         }
         phase = .preparing
@@ -792,32 +816,42 @@ final class AppState: ObservableObject {
             }
         }
         Task {
-            let granted = await AudioCapture.requestMicrophoneAccess()
-            micGranted = granted
-            guard granted else {
-                phase = .error
-                statusLine = "需要麦克风权限"
-                errorMessage = "在系统设置 › 隐私与安全性 › 麦克风 中允许 VoiceInputMac。"
-                listenMode = .off
-                return
+            if !self.bridgeAudioFromClient {
+                let granted = await AudioCapture.requestMicrophoneAccess()
+                micGranted = granted
+                guard granted else {
+                    phase = .error
+                    statusLine = "需要麦克风权限"
+                    errorMessage = "在系统设置 › 隐私与安全性 › 麦克风 中允许 VoiceInputMac。"
+                    listenMode = .off
+                    failBridgeSessionIfNeeded(message: errorMessage ?? "需要麦克风权限")
+                    return
+                }
             }
             do {
                 try transcriber.load(modelURL: URL(fileURLWithPath: modelPath))
                 modelReady = true
                 backendName = transcriber.backendName
-                refreshInputDevices()
-                try startCapture()
+                if self.bridgeAudioFromClient {
+                    resetPipelineForCapture()
+                } else {
+                    refreshInputDevices()
+                    try startCapture()
+                }
                 guard !self.stopRequested else {
-                    self.capture.stop()
+                    if !self.bridgeAudioFromClient {
+                        self.capture.stop()
+                    }
                     self.phase = .idle
                     self.statusLine = "空闲"
                     self.listenMode = .off
+                    self.finishBridgeSessionIfNeeded(reason: "cancelled")
                     return
                 }
                 phase = .listening
                 statusLine = listeningHint
                 accessibilityTrusted = inserter.isTrusted
-                if !inserter.isTrusted {
+                if !inserter.isTrusted && activeBridgeSessionId == nil {
                     errorMessage = "辅助功能未对本版本生效。打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
                 }
             } catch {
@@ -825,6 +859,7 @@ final class AppState: ObservableObject {
                 statusLine = "启动失败"
                 errorMessage = error.localizedDescription
                 listenMode = .off
+                failBridgeSessionIfNeeded(message: error.localizedDescription)
             }
         }
     }
@@ -832,19 +867,15 @@ final class AppState: ObservableObject {
     func stopListening() {
         stopRequested = true
         capture.stop()
-        pipeline.flush { [weak self] flushed in
-            Task { @MainActor in
-                guard let self else { return }
-                if let flushed {
-                    self.handle(flushed)
-                }
-                if self.pendingUtterances == 0 {
-                    self.phase = .idle
-                    self.statusLine = "空闲"
-                    self.listenMode = .off
-                } else {
-                    self.statusLine = "处理剩余片段…"
-                }
+        dictationEngine.flushActiveSpeech { [weak self] in
+            guard let self else { return }
+            if self.dictationEngine.pendingUtterances == 0 {
+                self.phase = .idle
+                self.statusLine = "空闲"
+                self.listenMode = .off
+                self.finishBridgeSessionIfNeeded(reason: "user")
+            } else {
+                self.statusLine = "处理剩余片段…"
             }
         }
     }
@@ -996,9 +1027,20 @@ final class AppState: ObservableObject {
         }
     }
 
+    func stopLocalBridge() {
+        bridgeWatchdogTask?.cancel()
+        bridgeWatchdogTask = nil
+        if let sid = activeBridgeSessionId {
+            activeBridgeSessionId = nil
+            Task { await bridgeServer.broker.endSession(sid, reason: "shutdown") }
+        }
+        bridgeServer.stop()
+    }
+
     func quit() {
         cancelCorrectionObservation()
         inputWatcher.stop()
+        stopLocalBridge()
         stopListening()
         localLLMEngine.unloadNow()
         localLLMStatus = localLLMEngine.status
@@ -1006,10 +1048,74 @@ final class AppState: ObservableObject {
         NSApp.terminate(nil)
     }
 
-    private func startCapture() throws {
+    private func wireDictationEngine() {
+        dictationEngine.hotwordsProvider = { [weak self] in
+            self?.polisherConfig.hotwordsText ?? ""
+        }
+        dictationEngine.shouldPolishProvider = { [weak self] afterHotwords in
+            guard let self else { return false }
+            return self.polisherConfig.autoPolishDictation
+                && self.polisherConfig.isConfigured
+                && afterHotwords.count >= TextPolisher.autoPolishMinChars
+        }
+        dictationEngine.preparePolisherBeforeRun = { [weak self] in
+            guard let self else { return false }
+            if self.polisherConfig.mode == .local && !self.localLLMEngine.status.isLoaded {
+                await self.ensureLocalLLMReady()
+                return self.localLLMEngine.status.isLoaded
+            }
+            return true
+        }
+        dictationEngine.onPhaseEvent = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .speechStart:
+                self.phase = .capturing
+                self.statusLine = "说话中"
+            case .discardedShort:
+                guard self.dictationEngine.pendingUtterances == 0, !self.stopRequested else { return }
+                if self.speaking {
+                    self.phase = .capturing
+                    self.statusLine = "说话中"
+                } else {
+                    self.phase = .listening
+                    self.statusLine = self.listeningHint
+                }
+            case .transcribingStarted:
+                self.phase = .transcribing
+                self.statusLine = "识别中"
+            case .polishingStarted:
+                self.statusLine = "润色中…"
+            case .asrFailed(let error):
+                self.errorMessage = error.localizedDescription
+                self.statusLine = "识别失败"
+                if let sid = self.activeBridgeSessionId {
+                    let msg = error.localizedDescription
+                    self.enqueueBridgeBrokerOp { [bridgeServer] in
+                        await bridgeServer.broker.emitError(sessionId: sid, message: msg)
+                    }
+                }
+            case .utteranceIdle:
+                self.restorePhaseAfterUtterance()
+            }
+        }
+        dictationEngine.onUtteranceUpdate = { [weak self] update in
+            self?.handleSharedUtteranceUpdate(update)
+        }
+    }
+
+    private func resetPipelineForCapture() {
         pipeline.reset()
+        dictationEngine.resetStreamingState(clearPendingCount: false)
+        inlineEditor.reset()
+        inlineUtteranceGlue.removeAll()
+        inlineTargetBundleID = nil
         speaking = false
         lastVoiceActiveAt = .distantPast
+    }
+
+    private func startCapture() throws {
+        resetPipelineForCapture()
         let pipeline = self.pipeline
         let uid = selectedInputUID.isEmpty ? nil : selectedInputUID
         try capture.start(deviceUID: uid) { [weak self] samples in
@@ -1026,175 +1132,121 @@ final class AppState: ObservableObject {
         let voiceActive = snapshot.inSpeech || snapshot.voiceLikely
         speaking = voiceActive
         level = snapshot.rms
-        if voiceActive { lastVoiceActiveAt = Date() }
-        for event in snapshot.events {
-            handle(event)
+        if let sid = activeBridgeSessionId {
+            let rms = snapshot.rms
+            Task { await bridgeServer.broker.updateLevel(sessionId: sid, level: rms) }
         }
+        if voiceActive { lastVoiceActiveAt = Date() }
         if snapshot.events.isEmpty, voiceActive, phase == .listening || phase == .transcribing {
             phase = .capturing
             statusLine = "说话中"
         }
+        dictationEngine.handleAudioSnapshot(snapshot)
         // Level that never reached minSpeechFrames must not park the HUD on 说话中.
-        if phase == .capturing, !snapshot.inSpeech, pendingUtterances == 0,
+        if phase == .capturing, !snapshot.inSpeech, dictationEngine.pendingUtterances == 0,
            Date().timeIntervalSince(lastVoiceActiveAt) > Self.uncommittedVoiceGrace {
             phase = .listening
             statusLine = listeningHint
         }
     }
 
-    private func handle(_ event: EnergyVAD.Event) {
-        switch event {
-        case .speechStart:
-            phase = .capturing
-            statusLine = "说话中"
-        case .discardedShort:
-            guard pendingUtterances == 0, !stopRequested else { return }
-            if speaking {
-                phase = .capturing
-                statusLine = "说话中"
-            } else {
-                phase = .listening
-                statusLine = listeningHint
-            }
-        case .speechEnd(let pcm):
-            enqueue(pcm)
+    private func handleSharedUtteranceUpdate(_ update: UtteranceUpdate) {
+        if let bridgeId = activeBridgeSessionId {
+            handleBridgeUtteranceUpdate(update, sessionId: bridgeId)
+            return
         }
-    }
-
-    private func enqueue(_ pcm: [Float]) {
-        pendingUtterances += 1
-        phase = .transcribing
-        statusLine = "识别中"
-        transcribeQueue.async { [weak self] in
-            let result: Result<String, Error>
-            do {
-                result = .success(try self?.transcriber.transcribe(pcm) ?? "")
-            } catch {
-                result = .failure(error)
-            }
-            Task { @MainActor in
-                self?.finishUtterance(result)
-            }
-        }
-    }
-
-    private func finishUtterance(_ result: Result<String, Error>) {
-        // Chain every utterance onto a single MainActor FIFO task so a short direct
-        // utterance can never overtake an earlier utterance still awaiting auto-polish.
-        let previous = utteranceDeliveryChain
-        utteranceDeliveryChain = Task { @MainActor [weak self] in
-            if let previous {
-                await previous.value
-            }
-            guard let self else { return }
-            defer {
-                self.pendingUtterances = max(0, self.pendingUtterances - 1)
-                self.restorePhaseAfterUtterance()
-            }
-            switch result {
-            case .failure(let error):
-                self.errorMessage = error.localizedDescription
-                self.statusLine = "识别失败"
-            case .success(let text):
-                guard TextCleanup.isUseful(text) else { return }
-                let trimmedASR = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let afterHotwords = HotwordDictionary.apply(trimmedASR, rawRules: self.polisherConfig.hotwordsText)
-                let shouldAutoPolish = self.polisherConfig.autoPolishDictation
-                    && self.polisherConfig.isConfigured
-                    && afterHotwords.count >= TextPolisher.autoPolishMinChars
-
-                if !shouldAutoPolish {
-                    let traceId = self.recordPolishTraceIfEnabled(
-                        source: "dictation_direct",
-                        rawASR: trimmedASR,
-                        afterHotwords: afterHotwords,
-                        rawModelOut: nil,
-                        finalText: afterHotwords,
-                        usedLLM: false,
-                        guardrailRejection: nil,
-                        latencyMs: nil,
-                        error: nil
+        let currentBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if inlineEditor.activeUtterance == nil || inlineEditor.activeUtterance?.id != update.utteranceId {
+            if !update.text.isEmpty {
+                inlineTargetBundleID = currentBundle
+                if inlineUtteranceGlue[update.utteranceId] == nil {
+                    inlineUtteranceGlue[update.utteranceId] = TextCleanup.glue(
+                        previous: lastPasted,
+                        incoming: update.text
                     )
-                    self.commitUtteranceText(afterHotwords, rawASR: text, usedLLM: false, traceId: traceId)
-                    return
-                }
-
-                self.statusLine = "润色中…"
-                if self.polisherConfig.mode == .local && !self.localLLMEngine.status.isLoaded {
-                    await self.ensureLocalLLMReady()
-                }
-                let polishStart = Date()
-                do {
-                    let outcome = try await self.polisher.polishWithGuardrails(text)
-                    let latencyMs = Int(Date().timeIntervalSince(polishStart) * 1000)
-                    let llmUsed = outcome.rawModelOutput != nil
-                    let traceId = self.recordPolishTraceIfEnabled(
-                        source: "dictation_auto",
-                        rawASR: trimmedASR,
-                        afterHotwords: afterHotwords,
-                        rawModelOut: outcome.rawModelOutput,
-                        finalText: outcome.text,
-                        usedLLM: llmUsed,
-                        guardrailRejection: outcome.guardrailRejection,
-                        latencyMs: latencyMs,
-                        error: nil
-                    )
-                    self.commitUtteranceText(
-                        outcome.text,
-                        rawASR: text,
-                        usedLLM: outcome.usedLLM,
-                        traceId: traceId
-                    )
-                } catch {
-                    let latencyMs = Int(Date().timeIntervalSince(polishStart) * 1000)
-                    let traceId = self.recordPolishTraceIfEnabled(
-                        source: "dictation_auto",
-                        rawASR: trimmedASR,
-                        afterHotwords: afterHotwords,
-                        rawModelOut: nil,
-                        finalText: afterHotwords,
-                        usedLLM: false,
-                        guardrailRejection: nil,
-                        latencyMs: latencyMs,
-                        error: error.localizedDescription
-                    )
-                    self.commitUtteranceText(afterHotwords, rawASR: text, usedLLM: false, traceId: traceId)
                 }
             }
+        } else if inlineTargetBundleID != currentBundle {
+            // User switched apps mid-utterance; freeze previous span so we never send backspaces to the new app.
+            inlineEditor.commitActive()
+            inlineTargetBundleID = currentBundle
         }
-    }
 
-    private func commitUtteranceText(
-        _ finalText: String,
-        rawASR: String,
-        usedLLM: Bool,
-        traceId: String? = nil
-    ) {
-        let glue = TextCleanup.glue(previous: lastPasted, incoming: finalText)
-        let payload = glue + finalText
-        lastPasted = finalText
-        lastTranscript = finalText
+        let glue = inlineUtteranceGlue[update.utteranceId] ?? ""
+        let payload = update.text.isEmpty ? "" : (glue + update.text)
+
+        let operation = inlineEditor.apply(
+            utteranceId: update.utteranceId,
+            stage: update.stage,
+            rawASR: update.rawASR,
+            text: payload,
+            usedLLM: update.usedLLM,
+            verifyTrailingText: { [weak self] oldText in
+                guard let self else { return false }
+                guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == self.inlineTargetBundleID else {
+                    return false
+                }
+                if let beforeCaret = self.inserter.readTextBeforeCaret(maxChars: max(200, oldText.count + 20)) {
+                    return beforeCaret.hasSuffix(oldText)
+                }
+                // Fallback for Electron/Terminal apps that don't expose AX value/range: allow
+                // in-place revision only within the active utterance window in the same app.
+                return Date().timeIntervalSince(self.lastInlineEditAt) < 10.0
+            }
+        )
+
         accessibilityTrusted = inserter.isTrusted
-        let wrote = inserter.insert(payload)
+        var wrote = true
+        if let operation {
+            wrote = inserter.apply(operation)
+            lastInlineEditAt = Date()
+        }
+
         if !wrote || !inserter.isTrusted {
             errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
-        } else if usedLLM {
-            scheduleCorrectionObservation(
-                rawASR: rawASR,
-                modelOut: finalText,
-                source: "dictation_auto",
-                traceId: traceId
+        }
+
+        if update.stage == .final {
+            inlineUtteranceGlue.removeValue(forKey: update.utteranceId)
+            guard !update.text.isEmpty else { return }
+            lastPasted = update.text
+            lastTranscript = update.text
+            let afterHotwords = HotwordDictionary.apply(update.rawASR, rawRules: polisherConfig.hotwordsText)
+            let source = update.polishLatencyMs != nil ? "dictation_auto" : "dictation_direct"
+            let traceId = recordPolishTraceIfEnabled(
+                source: source,
+                rawASR: update.rawASR,
+                afterHotwords: afterHotwords,
+                rawModelOut: update.rawModelOutput,
+                finalText: update.text,
+                usedLLM: update.usedLLM,
+                guardrailRejection: update.guardrailRejection,
+                latencyMs: update.polishLatencyMs,
+                error: update.polishError
             )
+            if wrote, inserter.isTrusted, update.usedLLM {
+                scheduleCorrectionObservation(
+                    rawASR: update.rawASR,
+                    modelOut: update.text,
+                    source: "dictation_auto",
+                    traceId: traceId
+                )
+            }
+        } else if !update.text.isEmpty {
+            lastTranscript = update.text
         }
     }
 
     private func restorePhaseAfterUtterance() {
-        if stopRequested && pendingUtterances == 0 {
+        let pending = dictationEngine.pendingUtterances
+        if stopRequested && pending == 0 {
             phase = .idle
             statusLine = lastTranscript.isEmpty ? "空闲" : lastTranscript
+            listenMode = .off
+            finishBridgeSessionIfNeeded(reason: "user")
             return
         }
-        if pendingUtterances > 0 {
+        if pending > 0 {
             phase = .transcribing
             statusLine = "识别中"
         } else if speaking {
@@ -1205,5 +1257,275 @@ final class AppState: ObservableObject {
             statusLine = listeningHint
         }
         accessibilityTrusted = inserter.isTrusted
+    }
+
+    // MARK: - Local Bridge (DSH Plugin)
+
+    private func startLocalBridge() {
+        let handlers = LocalBridgeHandlers(
+            health: { [weak self] in
+                guard let self else {
+                    return BridgeHealthSnapshot(
+                        ok: false,
+                        pid: ProcessInfo.processInfo.processIdentifier,
+                        phase: "idle",
+                        statusLine: "",
+                        modelReady: false,
+                        modelPath: nil,
+                        backendName: "",
+                        micGranted: false,
+                        activeSessionId: nil,
+                        currentInputLabel: "",
+                        selectedInputUID: "",
+                        inputDevices: [],
+                        autoPolish: false,
+                        polisherConfigured: false
+                    )
+                }
+                return self.bridgeHealthSnapshot()
+            },
+            startDictation: { [weak self] clientId, audioSource in
+                guard let self else { return BridgeStartResult(ok: false, error: "App unavailable") }
+                return await self.startBridgeDictation(clientId: clientId, audioSource: audioSource)
+            },
+            pushAudio: { [weak self] sessionId, samples in
+                guard let self else { return BridgeActionResult(ok: false, error: "App unavailable") }
+                return self.ingestBridgeAudio(sessionId: sessionId, samples: samples)
+            },
+            stopDictation: { [weak self] sessionId in
+                guard let self else { return BridgeActionResult(ok: false, error: "App unavailable") }
+                return await self.stopBridgeDictation(sessionId: sessionId)
+            },
+            cancelDictation: { [weak self] sessionId in
+                guard let self else { return BridgeActionResult(ok: false, error: "App unavailable") }
+                return await self.cancelBridgeDictation(sessionId: sessionId, reason: "cancelled")
+            },
+            setDevice: { [weak self] uid in
+                guard let self else { return BridgeActionResult(ok: false, error: "App unavailable") }
+                self.setInputDevice(uid: uid)
+                return BridgeActionResult(ok: true)
+            },
+            openSettings: { [weak self] in
+                guard let self else { return BridgeActionResult(ok: false, error: "App unavailable") }
+                self.openSettingsWindowFromBridge()
+                return BridgeActionResult(ok: true)
+            },
+            touchSession: { [weak self] sessionId in
+                guard let self, self.activeBridgeSessionId == sessionId else { return }
+                self.bridgeLastActivityAt = Date()
+            }
+        )
+        do {
+            try bridgeServer.start(handlers: handlers)
+        } catch {
+            // Non-fatal: standalone menu-bar dictation continues to work.
+            NSLog("VoiceInputMac LocalBridgeServer failed to start: %@", error.localizedDescription)
+        }
+    }
+
+    private func bridgeHealthSnapshot() -> BridgeHealthSnapshot {
+        refreshInputDevices()
+        return BridgeHealthSnapshot(
+            ok: true,
+            pid: ProcessInfo.processInfo.processIdentifier,
+            phase: phase.rawValue,
+            statusLine: statusLine,
+            modelReady: modelReady,
+            modelPath: modelPath,
+            backendName: backendName,
+            micGranted: micGranted,
+            activeSessionId: activeBridgeSessionId,
+            currentInputLabel: currentInputLabel,
+            selectedInputUID: selectedInputUID,
+            inputDevices: inputDevices.map {
+                BridgeInputDevice(uid: $0.uid, name: $0.name, isDefault: $0.isDefault)
+            },
+            autoPolish: polisherConfig.autoPolishDictation,
+            polisherConfigured: polisherConfig.isConfigured
+        )
+    }
+
+    private func startBridgeDictation(clientId: String?, audioSource: String) async -> BridgeStartResult {
+        if let previous = activeBridgeSessionId {
+            activeBridgeSessionId = nil
+            bridgeAudioFromClient = false
+            await bridgeServer.broker.endSession(previous, reason: "replaced")
+        }
+        if isArmed {
+            stopRequested = true
+            capture.stop()
+            dictationEngine.resetStreamingState(clearPendingCount: true)
+            phase = .idle
+            listenMode = .off
+        }
+
+        let sessionId = UUID().uuidString
+        activeBridgeSessionId = sessionId
+        bridgeAudioFromClient = (audioSource == "client")
+        bridgeLastPasted = ""
+        bridgeUtteranceGlue.removeAll()
+        bridgeLastActivityAt = Date()
+        let initialSeq = await bridgeServer.broker.beginSession(
+            sessionId,
+            phase: Phase.preparing.rawValue,
+            statusLine: "准备中…"
+        )
+        startBridgeWatchdog(for: sessionId)
+
+        listenMode = .sticky
+        startListening()
+        return BridgeStartResult(ok: true, sessionId: sessionId, seq: initialSeq)
+    }
+
+    private func ingestBridgeAudio(sessionId: String, samples: [Float]) -> BridgeActionResult {
+        guard activeBridgeSessionId == sessionId, bridgeAudioFromClient, !stopRequested else {
+            return BridgeActionResult(ok: false, error: "Session not accepting client audio")
+        }
+        bridgeLastActivityAt = Date()
+        guard !samples.isEmpty, phase != .preparing else {
+            return BridgeActionResult(ok: true)
+        }
+        pipeline.process(samples) { [weak self] snapshot in
+            Task { @MainActor in
+                self?.applyAudio(snapshot)
+            }
+        }
+        return BridgeActionResult(ok: true)
+    }
+
+    private func stopBridgeDictation(sessionId: String) async -> BridgeActionResult {
+        guard activeBridgeSessionId == sessionId else {
+            return BridgeActionResult(ok: true)
+        }
+        bridgeLastActivityAt = Date()
+        listenMode = .off
+        stopListening()
+        return BridgeActionResult(ok: true)
+    }
+
+    private func cancelBridgeDictation(sessionId: String, reason: String) async -> BridgeActionResult {
+        guard activeBridgeSessionId == sessionId else {
+            return BridgeActionResult(ok: true)
+        }
+        bridgeWatchdogTask?.cancel()
+        bridgeWatchdogTask = nil
+        stopRequested = true
+        capture.stop()
+        dictationEngine.resetStreamingState(clearPendingCount: true)
+        bridgeUtteranceGlue.removeAll()
+        activeBridgeSessionId = nil
+        bridgeAudioFromClient = false
+        phase = .idle
+        statusLine = "空闲"
+        listenMode = .off
+        await bridgeServer.broker.endSession(sessionId, reason: reason)
+        return BridgeActionResult(ok: true)
+    }
+
+    private func enqueueBridgeBrokerOp(_ op: @escaping @Sendable () async -> Void) {
+        let previous = bridgeBrokerQueue
+        bridgeBrokerQueue = Task {
+            await previous?.value
+            await op()
+        }
+    }
+
+    private func handleBridgeUtteranceUpdate(_ update: UtteranceUpdate, sessionId: String) {
+        if !update.text.isEmpty, bridgeUtteranceGlue[update.utteranceId] == nil {
+            bridgeUtteranceGlue[update.utteranceId] = TextCleanup.glue(
+                previous: bridgeLastPasted,
+                incoming: update.text
+            )
+        }
+        let glue = bridgeUtteranceGlue[update.utteranceId] ?? ""
+        enqueueBridgeBrokerOp { [bridgeServer] in
+            await bridgeServer.broker.emitUtterance(
+                sessionId: sessionId,
+                utteranceId: update.utteranceId,
+                stage: update.stage.rawValue,
+                text: update.text,
+                glue: glue,
+                rawASR: update.rawASR,
+                usedLLM: update.usedLLM
+            )
+        }
+
+        if update.stage == .final {
+            bridgeUtteranceGlue.removeValue(forKey: update.utteranceId)
+            guard !update.text.isEmpty else { return }
+            bridgeLastPasted = update.text
+            lastTranscript = update.text
+            let afterHotwords = HotwordDictionary.apply(update.rawASR, rawRules: polisherConfig.hotwordsText)
+            let source = update.polishLatencyMs != nil ? "dictation_auto_bridge" : "dictation_direct_bridge"
+            _ = recordPolishTraceIfEnabled(
+                source: source,
+                rawASR: update.rawASR,
+                afterHotwords: afterHotwords,
+                rawModelOut: update.rawModelOutput,
+                finalText: update.text,
+                usedLLM: update.usedLLM,
+                guardrailRejection: update.guardrailRejection,
+                latencyMs: update.polishLatencyMs,
+                error: update.polishError
+            )
+        } else if !update.text.isEmpty {
+            lastTranscript = update.text
+        }
+    }
+
+    private func emitBridgePhaseIfNeeded() {
+        guard let sid = activeBridgeSessionId else { return }
+        let currentPhase = phase.rawValue
+        let currentStatus = statusLine
+        enqueueBridgeBrokerOp { [bridgeServer] in
+            await bridgeServer.broker.emitPhase(sessionId: sid, phase: currentPhase, statusLine: currentStatus)
+        }
+    }
+
+    private func finishBridgeSessionIfNeeded(reason: String) {
+        guard let sid = activeBridgeSessionId else { return }
+        activeBridgeSessionId = nil
+        bridgeAudioFromClient = false
+        bridgeWatchdogTask?.cancel()
+        bridgeWatchdogTask = nil
+        bridgeUtteranceGlue.removeAll()
+        enqueueBridgeBrokerOp { [bridgeServer] in
+            await bridgeServer.broker.endSession(sid, reason: reason)
+        }
+    }
+
+    private func failBridgeSessionIfNeeded(message: String) {
+        guard let sid = activeBridgeSessionId else { return }
+        activeBridgeSessionId = nil
+        bridgeAudioFromClient = false
+        bridgeWatchdogTask?.cancel()
+        bridgeWatchdogTask = nil
+        bridgeUtteranceGlue.removeAll()
+        enqueueBridgeBrokerOp { [bridgeServer] in
+            await bridgeServer.broker.emitError(sessionId: sid, message: message)
+            await bridgeServer.broker.endSession(sid, reason: "error")
+        }
+    }
+
+    private func startBridgeWatchdog(for sessionId: String) {
+        bridgeWatchdogTask?.cancel()
+        bridgeWatchdogTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard self.activeBridgeSessionId == sessionId else { return }
+                if Date().timeIntervalSince(self.bridgeLastActivityAt) > Self.bridgeIdleTimeout {
+                    _ = await self.cancelBridgeDictation(sessionId: sessionId, reason: "timeout")
+                    return
+                }
+            }
+        }
+    }
+
+    private func openSettingsWindowFromBridge() {
+        openSettings()
+        if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+            _ = NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
     }
 }

@@ -36,7 +36,7 @@ final class HUDController {
     }
 
     private var shouldShow: Bool {
-        state.isArmed || state.isPolishing || polishHideWork != nil
+        (!state.suppressHUD && state.isArmed) || state.isPolishing || polishHideWork != nil
     }
 
     private func render() {

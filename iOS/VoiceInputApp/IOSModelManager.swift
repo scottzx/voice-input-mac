@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import SwiftUI
+import UIKit
 import VoiceInputShared
 
 enum IOSModelKind: String, CaseIterable, Identifiable {
@@ -67,9 +68,16 @@ final class IOSModelManager: ObservableObject {
     }
 
     private let defaults = VoiceInputAppGroup.sharedDefaults
-    private let downloader = ModelDownloader()
+    private let sharedStore: SharedModelStore
+    private let legacyDirectories: [URL]
+    private var verifiedCache: [String: (size: Int64, modified: Date, sha: String)] = [:]
 
     init() {
+        self.sharedStore = SharedModelStore(
+            appGroupID: SharedModelStore.defaultAppGroupID,
+            fallbackDirectory: VoiceInputAppGroup.modelsDirectoryURL
+        )
+        self.legacyDirectories = [VoiceInputAppGroup.modelsDirectoryURL]
         let savedURL = defaults.string(forKey: DefaultsKey.llmDownloadURL)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let savedSHA = defaults.string(forKey: DefaultsKey.llmExpectedSHA256)?
@@ -85,15 +93,21 @@ final class IOSModelManager: ObservableObject {
     }
 
     var modelsDirectory: URL {
-        VoiceInputAppGroup.modelsDirectoryURL
+        sharedStore.modelsDirectory
+    }
+
+    var storageScopeDescription: String {
+        sharedStore.usesSharedAppGroup
+            ? "跨应用共享模型库（\(sharedStore.appGroupID)），与一芥伙伴等 App 免重复下载。"
+            : "当前使用应用专属模型目录（\(VoiceInputAppGroup.suiteName)），开通 \(sharedStore.appGroupID) 后自动无损迁移并跨应用共享。"
     }
 
     var asrModelURL: URL {
-        modelsDirectory.appendingPathComponent(IOSModelKind.asr.fileName)
+        sharedStore.fileURL(for: IOSModelKind.asr.fileName)
     }
 
     var llmModelURL: URL {
-        modelsDirectory.appendingPathComponent(Self.polishLLMFileName)
+        sharedStore.fileURL(for: Self.polishLLMFileName)
     }
 
     var allModelsReady: Bool {
@@ -101,12 +115,24 @@ final class IOSModelManager: ObservableObject {
     }
 
     func refreshAllStatuses() {
-        asrStatus = inspect(kind: .asr, expectedSHA256: ModelDownloader.defaultExpectedSHA256)
+        _ = sharedStore.migrateIfNeeded(
+            fileName: SharedModelCatalog.senseVoiceSmall.fileName,
+            from: legacyDirectories,
+            expectedSHA256: SharedModelCatalog.senseVoiceSmall.expectedSHA256
+        )
         let llmExpected = normalizedSHA(llmExpectedSHA256)
+        _ = sharedStore.migrateIfNeeded(
+            fileName: Self.polishLLMFileName,
+            from: legacyDirectories,
+            expectedSHA256: llmExpected.isEmpty ? nil : llmExpected
+        )
+        asrStatus = inspect(kind: .asr, expectedSHA256: ModelDownloader.defaultExpectedSHA256)
         llmStatus = inspect(kind: .polishLLM, expectedSHA256: llmExpected.isEmpty ? nil : llmExpected)
     }
 
     func downloadASRModel() async throws {
+        refreshAllStatuses()
+        if asrStatus.isReady { return }
         try await performDownload(
             from: ModelDownloader.defaultDownloadURL,
             to: asrModelURL,
@@ -117,6 +143,8 @@ final class IOSModelManager: ObservableObject {
     }
 
     func downloadLLMModel() async throws {
+        refreshAllStatuses()
+        if llmStatus.isReady { return }
         guard let url = URL(string: llmDownloadURLString.trimmingCharacters(in: .whitespacesAndNewlines)),
               !llmDownloadURLString.isEmpty else {
             throw IOSModelError.missingLLMDownloadURL
@@ -132,22 +160,18 @@ final class IOSModelManager: ObservableObject {
     }
 
     func importLLM(from sourceURL: URL) throws {
-        try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
+        try sharedStore.prepareDirectories()
         let accessing = sourceURL.startAccessingSecurityScopedResource()
         defer { if accessing { sourceURL.stopAccessingSecurityScopedResource() } }
 
-        if FileManager.default.fileExists(atPath: llmModelURL.path) {
-            try FileManager.default.removeItem(at: llmModelURL)
-        }
-        try FileManager.default.copyItem(at: sourceURL, to: llmModelURL)
+        let staged = sharedStore.stagingDirectory.appendingPathComponent(UUID().uuidString + ".gguf")
+        try FileManager.default.copyItem(at: sourceURL, to: staged)
+        _ = try sharedStore.publishStagedFile(at: staged, fileName: Self.polishLLMFileName, expectedSHA256: nil)
         refreshAllStatuses()
     }
 
     func deleteModel(_ kind: IOSModelKind) throws {
-        let url = url(for: kind)
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
-        }
+        try sharedStore.removeFile(named: kind.fileName)
         refreshAllStatuses()
     }
 
@@ -171,16 +195,20 @@ final class IOSModelManager: ObservableObject {
         label: String
     ) async throws {
         isDownloading = true
+        UIApplication.shared.isIdleTimerDisabled = true
         downloadProgress = 0
         downloadStatusLine = "准备下载 \(label)…"
         defer {
+            UIApplication.shared.isIdleTimerDisabled = false
             isDownloading = false
             downloadProgress = 0
             downloadStatusLine = ""
         }
-        _ = try await downloader.download(
+        let sharedDownloader = SharedModelDownloader()
+        _ = try await sharedDownloader.download(
             from: url,
-            to: destination,
+            fileName: destination.lastPathComponent,
+            into: sharedStore,
             expectedSHA256: expectedSHA256,
             displayName: label
         ) { [weak self] fraction, status in
@@ -203,20 +231,71 @@ final class IOSModelManager: ObservableObject {
             )
         }
         let size = fileByteCount(url)
-        let verified: Bool
-        if let expectedSHA256, !expectedSHA256.isEmpty {
-            verified = verifyChecksum(fileURL: url, expectedSHA256: expectedSHA256)
-        } else {
-            verified = true
-        }
         let sizeLabel = Self.byteCountLabel(size)
-        let message = verified ? "已就绪 · \(sizeLabel)" : "校验失败 · \(sizeLabel)"
+        // Fast non-blocking check on MainActor: verify exact expected catalog size when known;
+        // full SHA256 is verified during download/publish and asynchronously in background.
+        let expectedBytes: Int64? = {
+            switch kind {
+            case .asr: return SharedModelCatalog.senseVoiceSmall.expectedSizeBytes
+            case .polishLLM:
+                return expectedSHA256?.caseInsensitiveCompare(SharedModelCatalog.qwen3PersonalStyle.expectedSHA256) == .orderedSame
+                    ? SharedModelCatalog.qwen3PersonalStyle.expectedSizeBytes
+                    : nil
+            }
+        }()
+        let key = url.path
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+        let alreadyVerified: Bool = {
+            guard let expectedSHA256, !expectedSHA256.isEmpty else { return true }
+            if let size, let cached = verifiedCache[key],
+               cached.size == size,
+               cached.modified == modified,
+               cached.sha.caseInsensitiveCompare(expectedSHA256) == .orderedSame {
+                return true
+            }
+            return false
+        }()
+
+        if let expectedBytes, let size, size != expectedBytes {
+            return IOSModelStatus(
+                isReady: false,
+                fileURL: url,
+                byteCount: size,
+                sha256Verified: false,
+                statusMessage: "文件大小不匹配 · \(sizeLabel)"
+            )
+        }
+
+        if !alreadyVerified, let expectedSHA256, !expectedSHA256.isEmpty, let size {
+            Task.detached(priority: .utility) { [weak self] in
+                let ok = (try? SharedModelStore.verifyChecksum(fileURL: url, expectedSHA256: expectedSHA256)) ?? false
+                await MainActor.run {
+                    guard let self else { return }
+                    if ok {
+                        self.verifiedCache[key] = (size: size, modified: modified, sha: expectedSHA256)
+                    } else {
+                        let failed = IOSModelStatus(
+                            isReady: false,
+                            fileURL: url,
+                            byteCount: size,
+                            sha256Verified: false,
+                            statusMessage: "校验失败 · \(sizeLabel)"
+                        )
+                        switch kind {
+                        case .asr: self.asrStatus = failed
+                        case .polishLLM: self.llmStatus = failed
+                        }
+                    }
+                }
+            }
+        }
+
         return IOSModelStatus(
-            isReady: verified,
+            isReady: true,
             fileURL: url,
             byteCount: size,
-            sha256Verified: verified,
-            statusMessage: message
+            sha256Verified: alreadyVerified,
+            statusMessage: "已就绪 · \(sizeLabel)"
         )
     }
 

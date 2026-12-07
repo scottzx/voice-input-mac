@@ -18,8 +18,19 @@ public final class AudioPipeline: @unchecked Sendable {
         queue.async { self.vad.setSensitivity(value) }
     }
 
+    public func updateConfig(_ config: EnergyVAD.Config) {
+        queue.async { self.vad.updateConfig(config) }
+    }
+
     public func reset() {
         queue.async { self.vad.reset() }
+    }
+
+    public func currentUtteranceSnapshot(maxSeconds: Double = 10, then: @escaping ([Float]) -> Void) {
+        queue.async {
+            let maxSamples = Int(Double(self.vad.config.sampleRate) * maxSeconds)
+            then(self.vad.currentUtteranceSnapshot(maxSamples: maxSamples))
+        }
     }
 
     public func process(_ samples: [Float], then: @escaping (Snapshot) -> Void) {

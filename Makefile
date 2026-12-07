@@ -25,7 +25,7 @@ export TRANSCRIBE_CPP
 DEVELOPER_ID_APPLICATION ?= Developer ID Application: XIAOFENG ZENG (3HJ3R6SXAL)
 DMG := $(CURDIR)/dist/VoiceInputMac-$(shell /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist 2>/dev/null || echo 0.0.0).dmg
 
-.PHONY: all setup-llama ios-proj ios-build native vendor app test run install dmg signed-dmg notarize release-dmg prune clean
+.PHONY: all setup-llama ios-proj ios-build ios-deploy ios-ipa ios-ota native vendor app test run install dmg signed-dmg notarize release-dmg prune clean
 
 all: app
 
@@ -37,6 +37,24 @@ ios-proj: setup-llama
 
 ios-build: ios-proj
 	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -destination 'generic/platform=iOS' -derivedDataPath "$(IOS_DERIVED)" build CODE_SIGNING_ALLOWED=NO
+
+IOS_DEVICE_UDID ?= 00008130-00063D581AFA001C
+ios-deploy: ios-proj
+	mkdir -p "$$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+	cp -f "/Users/scott/Documents/11-基础设施/ios-dev-signing/profiles/"*.mobileprovision "$$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/" 2>/dev/null || true
+	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -configuration Debug -destination "generic/platform=iOS" -derivedDataPath "$(IOS_DERIVED)" build
+	xcrun devicectl device install app --timeout 30 --device "$(IOS_DEVICE_UDID)" "$(IOS_DERIVED)/Build/Products/Debug-iphoneos/VoiceInputiOS.app"
+	xcrun devicectl device process launch --timeout 30 --device "$(IOS_DEVICE_UDID)" work.1agents.VoiceInput
+
+IOS_OTA_BASE_URL ?= https://scott-mac.tailfb4720.ts.net:8466
+ios-ipa: ios-proj
+	mkdir -p "$$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+	cp -f "/Users/scott/Documents/11-基础设施/ios-dev-signing/profiles/"*.mobileprovision "$$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/" 2>/dev/null || true
+	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -configuration Debug -destination "generic/platform=iOS" -derivedDataPath "$(IOS_DERIVED)" build
+	python3 scripts/package_ios_ipa.py --app "$(IOS_DERIVED)/Build/Products/Debug-iphoneos/VoiceInputiOS.app" --out-dir "$(CURDIR)/dist/ios-ota" --base-url "$(IOS_OTA_BASE_URL)"
+
+ios-ota: ios-ipa
+	tailscale serve --bg --https=8466 http://127.0.0.1:18466
 
 vendor:
 	@if [ -z "$(TRANSCRIBE_CPP)" ]; then \

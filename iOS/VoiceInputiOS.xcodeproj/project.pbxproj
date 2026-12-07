@@ -19,6 +19,7 @@
 		F7E3AD9F91D2217BBD858131 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F8A39F5B6759C8CDDEA691 /* KeyboardViewController.swift */; };
 		775679D705A34FB70DEF0F8F /* VoiceBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC9FAD572B2B2EE7F81787BD /* VoiceBarView.swift */; };
 		0EFF48475A5C8D84F71284CD /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
+		F284ADBF51F6FF3C67688C2F /* InlineUtteranceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */; };
 		2DC39115BD06EEF285172306 /* VoiceInputLiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7845F62367E16080AFF340 /* VoiceInputLiveActivityBundle.swift */; };
 		60F5FAC53904E8F1766946E5 /* VoiceInputLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6BB00082D8481341D9E530D /* VoiceInputLiveActivityWidget.swift */; };
 		E015319E4B465A4DA86AFF6F /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
@@ -62,6 +63,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InlineUtteranceEditor.swift; path = ../Sources/VoiceInputShared/InlineUtteranceEditor.swift; sourceTree = "<group>"; };
 		3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceInputIPC.swift; path = SharedIPC/VoiceInputIPC.swift; sourceTree = "<group>"; };
 		78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = SharedIPC/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		5D71AA10EAE09115DC8C20F4 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ContentView.swift; path = VoiceInputApp/ContentView.swift; sourceTree = "<group>"; };
@@ -324,6 +326,7 @@
 				F7E3AD9F91D2217BBD858131 /* KeyboardViewController.swift in Sources */,
 				775679D705A34FB70DEF0F8F /* VoiceBarView.swift in Sources */,
 				0EFF48475A5C8D84F71284CD /* VoiceInputIPC.swift in Sources */,
+				F284ADBF51F6FF3C67688C2F /* InlineUtteranceEditor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -364,6 +367,8 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 3HJ3R6SXAL;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_PREVIEWS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
@@ -407,6 +412,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = VoiceInputApp/VoiceInputApp.entitlements;
+				CODE_SIGN_IDENTITY = 2AF5653B879560281EC341FA62A7653FD029BB7D;
+				CODE_SIGN_STYLE = Manual;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = VoiceInputApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -415,6 +422,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = work.1agents.VoiceInput;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "VoiceInput iOS Dev";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Debug;
@@ -440,6 +448,8 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = VoiceInputKeyboard/VoiceInputKeyboard.entitlements;
+				CODE_SIGN_IDENTITY = 2AF5653B879560281EC341FA62A7653FD029BB7D;
+				CODE_SIGN_STYLE = Manual;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = VoiceInputKeyboard/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -449,6 +459,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = work.1agents.VoiceInput.Keyboard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "VoiceInput iOS Keyboard Dev";
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -476,6 +487,8 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = VoiceInputLiveActivity/VoiceInputLiveActivity.entitlements;
+				CODE_SIGN_IDENTITY = 2AF5653B879560281EC341FA62A7653FD029BB7D;
+				CODE_SIGN_STYLE = Manual;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = VoiceInputLiveActivity/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -485,6 +498,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = work.1agents.VoiceInput.LiveActivity;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "VoiceInput iOS LiveActivity Dev";
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;

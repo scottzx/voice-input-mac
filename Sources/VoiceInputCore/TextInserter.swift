@@ -3,8 +3,13 @@ import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import VoiceInputShared
 
 public final class TextInserter {
+    private var savedPasteboardItems: [NSPasteboardItem]?
+    private var lastPasteChangeCount: Int?
+    private var restoreWorkItem: DispatchWorkItem?
+
     public init() {}
 
     public var isTrusted: Bool {
@@ -28,6 +33,68 @@ public final class TextInserter {
     @discardableResult
     public func insert(_ text: String) -> Bool {
         Self.insert(text, isTrusted: isTrusted, viaAX: insertViaAX, viaClipboard: pasteViaClipboard)
+    }
+
+    /// Sends `count` synthetic Backspace (`kVK_Delete`) keystrokes tagged with `syntheticEventMagic`.
+    @discardableResult
+    public func deleteBackward(count: Int) -> Bool {
+        guard count > 0 else { return true }
+        guard isTrusted, let source = CGEventSource(stateID: .privateState) else { return false }
+        let keyCode = CGKeyCode(kVK_Delete)
+        for _ in 0..<count {
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
+                return false
+            }
+            down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
+            up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
+            down.post(tap: .cgSessionEventTap)
+            up.post(tap: .cgSessionEventTap)
+        }
+        return true
+    }
+
+    /// Executes a shared `InlineTextOperation` (pure forward append or minimal-diff replace).
+    @discardableResult
+    public func apply(_ operation: InlineTextOperation) -> Bool {
+        switch operation {
+        case .insert(let text):
+            return insert(text)
+        case .replace(let deleteCount, let insertText):
+            guard deleteBackward(count: deleteCount) else { return false }
+            guard !insertText.isEmpty else { return true }
+            // Give the target app ~25ms to process synthetic backspaces before pasting replacement.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+                _ = self?.insert(insertText)
+            }
+            return true
+        }
+    }
+
+    /// Reads up to `maxChars` immediately preceding the caret in the focused AX control.
+    /// Returns `nil` if the control is secure or does not expose value + selection range.
+    public func readTextBeforeCaret(maxChars: Int = 200) -> String? {
+        guard isTrusted, let element = focusedElement(), !isSecureElement(element) else { return nil }
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let fullText = valueRef as? String else {
+            return nil
+        }
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef else {
+            return nil
+        }
+        var cfRange = CFRange(location: 0, length: 0)
+        guard CFGetTypeID(rangeRef) == AXValueGetTypeID(),
+              AXValueGetValue(rangeRef as! AXValue, .cfRange, &cfRange) else {
+            return nil
+        }
+        let nsText = fullText as NSString
+        let caretUTF16 = max(0, min(cfRange.location, nsText.length))
+        let startUTF16 = max(0, caretUTF16 - maxChars * 2)
+        let slice = nsText.substring(with: NSRange(location: startUTF16, length: caretUTF16 - startUTF16))
+        return String(slice.suffix(maxChars))
     }
 
     static func insert(
@@ -214,22 +281,28 @@ public final class TextInserter {
         }
 
         let board = NSPasteboard.general
-        // Preserve all formats, including images and file references.
-        let previous: [NSPasteboardItem] = board.pasteboardItems?.map { item in
-            let copy = NSPasteboardItem()
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    copy.setData(data, forType: type)
+        // Preserve the user's original clipboard across back-to-back streaming pastes.
+        if savedPasteboardItems == nil || board.changeCount != lastPasteChangeCount {
+            savedPasteboardItems = board.pasteboardItems?.map { item in
+                let copy = NSPasteboardItem()
+                for type in item.types {
+                    if let data = item.data(forType: type) {
+                        copy.setData(data, forType: type)
+                    }
                 }
-            }
-            return copy
-        } ?? []
+                return copy
+            } ?? []
+        }
+        let originalItems = savedPasteboardItems ?? []
         board.clearContents()
         guard board.setString(text, forType: .string) else {
-            board.writeObjects(previous)
+            board.writeObjects(originalItems)
+            savedPasteboardItems = nil
+            lastPasteChangeCount = nil
             return false
         }
         let changeCount = board.changeCount
+        lastPasteChangeCount = changeCount
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
@@ -237,14 +310,23 @@ public final class TextInserter {
         down.post(tap: .cgSessionEventTap)
         up.post(tap: .cgSessionEventTap)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+        restoreWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            defer {
+                self.savedPasteboardItems = nil
+                self.lastPasteChangeCount = nil
+                self.restoreWorkItem = nil
+            }
             // A newer copy operation belongs to the user; do not overwrite it.
             guard board.changeCount == changeCount else { return }
             board.clearContents()
-            if !previous.isEmpty {
-                board.writeObjects(previous)
+            if !originalItems.isEmpty {
+                board.writeObjects(originalItems)
             }
         }
+        restoreWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
         return true
     }
 }

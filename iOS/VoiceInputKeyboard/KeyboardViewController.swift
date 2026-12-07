@@ -17,8 +17,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private var heightConstraint: NSLayoutConstraint?
     private var mode: KeyboardDisplayMode = .voiceBar
-    private var lastInsertedResult: (rawASR: String, finalText: String, usedLLM: Bool)?
+    private let inlineEditor = InlineUtteranceEditor()
     private var deleteRepeatTimer: Timer?
+    private var freshnessTimer: Timer?
+    private var isJumpingToHost = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,6 +36,7 @@ final class KeyboardViewController: UIInputViewController {
         wireDelegates()
         subscribeNotifications()
         refreshStatusUI()
+        logKeyboard("keyboard viewDidLoad hasFullAccess=\(hasFullAccess)")
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -48,6 +51,20 @@ final class KeyboardViewController: UIInputViewController {
         updateFullAccessUI()
         activateHeightConstraintIfNeeded()
         applyMode(mode, animated: false)
+        startFreshnessTimer()
+        isJumpingToHost = false
+        if hasFullAccess, VoiceIPCStore.shared.readStatus().isSessionFresh() {
+            sendCommand(.keyboardAppeared)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopFreshnessTimer()
+        inlineEditor.commitActive()
+        if hasFullAccess, !isJumpingToHost, VoiceIPCStore.shared.readStatus().isSessionFresh() {
+            sendCommand(.keyboardDismissed)
+        }
     }
 
     override func updateViewConstraints() {
@@ -136,6 +153,9 @@ final class KeyboardViewController: UIInputViewController {
     private func refreshStatusUI() {
         let status = VoiceIPCStore.shared.readStatus()
         voiceBarView.apply(status: status)
+        if !status.state.isBusy, inlineEditor.activeUtterance != nil {
+            consumePendingResultIfNeeded()
+        }
         updateRestoreButtonVisibility()
     }
 
@@ -145,14 +165,89 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func consumePendingResultIfNeeded() {
-        guard let result = VoiceIPCStore.shared.consumePendingResult() else { return }
-        textDocumentProxy.insertText(result.finalText)
-        lastInsertedResult = (result.rawASR, result.finalText, result.usedLLM)
+        let pending = VoiceIPCStore.shared.consumePendingResults()
+        guard !pending.isEmpty else { return }
+
+        for result in pending {
+            let stage: UtteranceStage
+            switch result.stage {
+            case .partial: stage = .partial
+            case .draft: stage = .draft
+            case .final: stage = .final
+            }
+            var mismatchBeforeTail: String?
+            if let op = inlineEditor.apply(
+                utteranceId: result.utteranceId,
+                stage: stage,
+                rawASR: result.rawASR,
+                text: result.finalText,
+                usedLLM: result.usedLLM,
+                verifyTrailingText: { [weak self] oldText in
+                    guard let self else { return false }
+                    let matched = self.verifyTrailingContext(oldText)
+                    if !matched {
+                        let before = self.textDocumentProxy.documentContextBeforeInput ?? "<nil>"
+                        mismatchBeforeTail = String(before.suffix(24))
+                    }
+                    return matched
+                }
+            ) {
+                execute(op, stage: result.stage.rawValue)
+            } else if let mismatchBeforeTail, result.stage == .final {
+                logKeyboard("final skip mismatch beforeTail='\(mismatchBeforeTail)' targetLen=\(result.finalText.count)")
+            }
+        }
         updateRestoreButtonVisibility()
     }
 
+    private func verifyTrailingContext(_ oldText: String) -> Bool {
+        guard let before = textDocumentProxy.documentContextBeforeInput, !before.isEmpty else {
+            return false
+        }
+        if before.hasSuffix(oldText) {
+            return true
+        }
+        // Some host apps truncate `documentContextBeforeInput` to the trailing ~40-80 chars.
+        if before.count >= 8 && oldText.hasSuffix(before) {
+            return true
+        }
+        return false
+    }
+
+    private func execute(_ op: InlineTextOperation, stage: String) {
+        switch op {
+        case .insert(let text):
+            textDocumentProxy.insertText(text)
+            logKeyboard("\(stage) insert +\(text.count)")
+        case .replace(let deleteCount, let insertText):
+            for _ in 0..<deleteCount {
+                textDocumentProxy.deleteBackward()
+            }
+            if !insertText.isEmpty {
+                textDocumentProxy.insertText(insertText)
+            }
+            logKeyboard("\(stage) replace -\(deleteCount)/+\(insertText.count)")
+        }
+    }
+
+    private func logKeyboard(_ message: String) {
+        guard hasFullAccess else { return }
+        let logsDir = VoiceInputAppGroup.containerURL
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+        let logURL = logsDir.appendingPathComponent("keyboard.log")
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let line = "[\(formatter.string(from: Date()))] \(message)\n"
+        var existing = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+        existing.append(line)
+        let lines = existing.split(separator: "\n", omittingEmptySubsequences: true).suffix(50)
+        try? (lines.joined(separator: "\n") + "\n").write(to: logURL, atomically: true, encoding: .utf8)
+    }
+
     private func updateRestoreButtonVisibility() {
-        if let last = lastInsertedResult,
+        if let last = inlineEditor.lastCommitted,
            last.usedLLM,
            last.rawASR != last.finalText {
             voiceBarView.setRestoreVisible(true)
@@ -166,6 +261,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func openHostApp(autostart: Bool) {
+        isJumpingToHost = true
+        VoiceIPCStore.shared.markWakeRequested()
         var components = URLComponents()
         components.scheme = VoiceInputAppGroup.urlScheme
         components.host = "activate"
@@ -177,14 +274,22 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func openURL(_ url: URL) {
-        let selector = sel_registerName("openURL:")
-        var responder: UIResponder? = view
+        // Walk the responder chain to UIApplication and invoke the modern iOS 18+ 3-arg
+        // `open(_:options:completionHandler:)` natively (100% arm64e PAC-safe, no IMP cast).
+        var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: selector) {
-                _ = current.perform(selector, with: url)
+            if let application = current as? UIApplication {
+                logKeyboard("wake UIApplication.open -> \(url.absoluteString)")
+                application.open(url, options: [:]) { [weak self] ok in
+                    self?.logKeyboard("wake UIApplication.open result=\(ok)")
+                }
                 return
             }
             responder = current.next
+        }
+        logKeyboard("wake fallback extensionContext.open -> \(url.absoluteString)")
+        extensionContext?.open(url) { [weak self] ok in
+            self?.logKeyboard("wake extensionContext.open result=\(ok)")
         }
     }
 
@@ -208,6 +313,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func deleteBackwardOnce() {
+        inlineEditor.commitActive()
         textDocumentProxy.deleteBackward()
     }
 
@@ -223,18 +329,33 @@ final class KeyboardViewController: UIInputViewController {
         deleteRepeatTimer = nil
     }
 
+    private func startFreshnessTimer() {
+        stopFreshnessTimer()
+        freshnessTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            self?.refreshStatusUI()
+        }
+    }
+
+    private func stopFreshnessTimer() {
+        freshnessTimer?.invalidate()
+        freshnessTimer = nil
+    }
+
     deinit {
         stopContinuousDelete()
+        stopFreshnessTimer()
     }
 }
 
 extension KeyboardViewController: VoiceBarViewDelegate {
     func voiceBarDidTapTyping() {
+        inlineEditor.commitActive()
         applyMode(.typing, animated: true)
         updateFullAccessUI()
     }
 
     func voiceBarDidTapGlobe(sourceView: UIView) {
+        inlineEditor.commitActive()
         advanceToNextInputMode()
     }
 
@@ -255,12 +376,11 @@ extension KeyboardViewController: VoiceBarViewDelegate {
     }
 
     func voiceBarDidRestoreRawASR() {
-        guard let last = lastInsertedResult else { return }
-        for _ in 0..<last.finalText.count {
-            textDocumentProxy.deleteBackward()
+        if let op = inlineEditor.restoreLastRawASR(verifyTrailingText: { [weak self] oldText in
+            self?.verifyTrailingContext(oldText) ?? false
+        }) {
+            execute(op, stage: "restore")
         }
-        textDocumentProxy.insertText(last.rawASR)
-        lastInsertedResult = nil
         voiceBarView.setRestoreVisible(false)
     }
 
@@ -277,7 +397,14 @@ extension KeyboardViewController: VoiceBarViewDelegate {
     }
 
     func voiceBarDidReturn() {
+        inlineEditor.commitActive()
         textDocumentProxy.insertText("\n")
+        if hasFullAccess {
+            let status = VoiceIPCStore.shared.readStatus()
+            if status.isSessionFresh(), status.state == .listening || status.state == .capturing {
+                sendCommand(.stopDictation)
+            }
+        }
     }
 }
 

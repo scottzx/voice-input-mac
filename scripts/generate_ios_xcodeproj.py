@@ -43,6 +43,7 @@ def collect_swift(subdir: str) -> list[str]:
 def generate() -> None:
     shared_ipc_all = collect_swift("SharedIPC")
     shared_ipc_keyboard = [p for p in shared_ipc_all if p.endswith("VoiceInputIPC.swift")]
+    shared_inline_editor = ["../Sources/VoiceInputShared/InlineUtteranceEditor.swift"]
     app_sources = collect_swift("VoiceInputApp")
     kb_sources = collect_swift("VoiceInputKeyboard")
     la_sources = collect_swift("VoiceInputLiveActivity")
@@ -54,7 +55,7 @@ def generate() -> None:
             all_files[rel_path] = (make_id(f"fileref:{rel_path}"), file_type)
         return all_files[rel_path][0]
 
-    for p in shared_ipc_all + app_sources + kb_sources + la_sources:
+    for p in shared_ipc_all + shared_inline_editor + app_sources + kb_sources + la_sources:
         add_file(p, "sourcecode.swift")
 
     for plist in [
@@ -95,7 +96,7 @@ def generate() -> None:
         return out
 
     app_bfs = make_source_bfs("App", app_sources + shared_ipc_all)
-    kb_bfs = make_source_bfs("Keyboard", kb_sources + shared_ipc_keyboard)
+    kb_bfs = make_source_bfs("Keyboard", kb_sources + shared_ipc_keyboard + shared_inline_editor)
     la_bfs = make_source_bfs("LiveActivity", la_sources + shared_ipc_all)
 
     # Embed extension build files
@@ -463,6 +464,8 @@ def generate() -> None:
     emit_cfg(proj_debug, "Debug", {
         **common_proj,
         "DEBUG_INFORMATION_FORMAT": "dwarf",
+        "ENABLE_DEBUG_DYLIB": "NO",
+        "ENABLE_PREVIEWS": "NO",
         "GCC_OPTIMIZATION_LEVEL": "0",
         "MTL_ENABLE_DEBUG_INFO": "INCLUDE_SOURCE",
         "ONLY_ACTIVE_ARCH": "YES",
@@ -487,7 +490,12 @@ def generate() -> None:
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
     }
-    emit_cfg(app_debug, "Debug", app_common)
+    emit_cfg(app_debug, "Debug", {
+        **app_common,
+        "CODE_SIGN_STYLE": "Manual",
+        "CODE_SIGN_IDENTITY": "2AF5653B879560281EC341FA62A7653FD029BB7D",
+        "PROVISIONING_PROFILE_SPECIFIER": "VoiceInput iOS Dev",
+    })
     emit_cfg(app_release, "Release", app_common)
 
     kb_common = {
@@ -500,7 +508,12 @@ def generate() -> None:
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SKIP_INSTALL": "YES",
     }
-    emit_cfg(kb_debug, "Debug", kb_common)
+    emit_cfg(kb_debug, "Debug", {
+        **kb_common,
+        "CODE_SIGN_STYLE": "Manual",
+        "CODE_SIGN_IDENTITY": "2AF5653B879560281EC341FA62A7653FD029BB7D",
+        "PROVISIONING_PROFILE_SPECIFIER": "VoiceInput iOS Keyboard Dev",
+    })
     emit_cfg(kb_release, "Release", kb_common)
 
     la_common = {
@@ -513,7 +526,12 @@ def generate() -> None:
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SKIP_INSTALL": "YES",
     }
-    emit_cfg(la_debug, "Debug", la_common)
+    emit_cfg(la_debug, "Debug", {
+        **la_common,
+        "CODE_SIGN_STYLE": "Manual",
+        "CODE_SIGN_IDENTITY": "2AF5653B879560281EC341FA62A7653FD029BB7D",
+        "PROVISIONING_PROFILE_SPECIFIER": "VoiceInput iOS LiveActivity Dev",
+    })
     emit_cfg(la_release, "Release", la_common)
     lines.append("/* End XCBuildConfiguration section */")
 

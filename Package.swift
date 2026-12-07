@@ -15,6 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../../一芥产品/voice_type/Vendor/TranscribeKit"),
+        .package(path: "../../../工具应用/ModelHubKit"),
     ],
     targets: [
         .binaryTarget(
@@ -36,6 +37,7 @@ let package = Package(
             name: "VoiceInputShared",
             dependencies: [
                 .product(name: "TranscribeKit", package: "TranscribeKit"),
+                .product(name: "ModelHubKit", package: "ModelHubKit"),
                 "LocalLLMKit",
             ],
             path: "Sources/VoiceInputShared"
@@ -55,6 +57,7 @@ let package = Package(
                 .linkedFramework("Carbon", .when(platforms: [.macOS])),
                 .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
                 .linkedFramework("CoreGraphics"),
+                .linkedFramework("Network", .when(platforms: [.macOS])),
             ]
         ),
         .executableTarget(
@@ -68,6 +71,7 @@ let package = Package(
                 .linkedFramework("Carbon", .when(platforms: [.macOS])),
                 .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
                 .linkedFramework("CoreGraphics"),
+                .linkedFramework("Network", .when(platforms: [.macOS])),
             ]
         ),
         .testTarget(

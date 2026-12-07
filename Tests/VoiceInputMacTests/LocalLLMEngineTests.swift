@@ -137,4 +137,49 @@ final class LocalLLMEngineTests: XCTestCase {
         }
         print("[InProcessQwen3] latencies(ms)=\(latencies)")
     }
+
+    func testCPUOnlyBackgroundSafeEnginesWorkTogether() async throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let llmURL = home.appendingPathComponent(".transcribe_models/Qwen3-0.6B-style-ep2.Q4_K_M.gguf")
+        let asrURL = home.appendingPathComponent(".transcribe_models/SenseVoiceSmall-Q8_0.gguf")
+        guard FileManager.default.isReadableFile(atPath: llmURL.path),
+              FileManager.default.isReadableFile(atPath: asrURL.path) else {
+            throw XCTSkip("Local ASR/LLM models not present")
+        }
+
+        let transcriber = Transcriber(preferCPUOnly: true)
+        try transcriber.load(modelURL: asrURL)
+        defer { transcriber.unload() }
+        XCTAssertTrue(transcriber.loaded)
+        XCTAssertFalse(transcriber.backendName.lowercased().contains("metal"), "Expected non-Metal backend, got \(transcriber.backendName)")
+
+        let pcm = [Float](repeating: 0, count: 16_000)
+        let asrStart = Date()
+        _ = try transcriber.transcribe(pcm)
+        let asrMs = Int(Date().timeIntervalSince(asrStart) * 1000)
+
+        let engine = LlamaEngine(preferCPUOnly: true)
+        let loadStart = Date()
+        try await engine.ensureLoaded(modelPath: llmURL.path)
+        let loadMs = Int(Date().timeIntervalSince(loadStart) * 1000)
+        defer { engine.unloadNow() }
+
+        let config = PolisherConfig(
+            enabled: true,
+            mode: .local,
+            localModelPath: llmURL.path,
+            localPromptStyle: .auto
+        )
+        let polisher = TextPolisher(config: config, localBackend: engine)
+        let t0 = Date()
+        let res = try await polisher.polishWithGuardrails("嗯那个你帮我查一下那个明天的航班")
+        let llmMs1 = Int(Date().timeIntervalSince(t0) * 1000)
+        let t1 = Date()
+        let res2 = try await polisher.polishWithGuardrails("然后呢这个页面加载就是很慢啊你知道为什么吗")
+        let llmMs2 = Int(Date().timeIntervalSince(t1) * 1000)
+        print("[CPUOnlyBackgroundSafe] asrBackend=\(transcriber.backendName) asr=\(asrMs)ms llmLoad=\(loadMs)ms llmCold=\(llmMs1)ms llmWarm=\(llmMs2)ms usedLLM=\(res.usedLLM)/\(res2.usedLLM) => \(res.text) | \(res2.text)")
+        XCTAssertTrue(res.usedLLM)
+        XCTAssertFalse(res.text.isEmpty)
+        XCTAssertTrue(res2.usedLLM)
+    }
 }
