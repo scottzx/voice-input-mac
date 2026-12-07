@@ -13,4 +13,7 @@ Resources/models/
 .playwright-mcp/
 __pycache__/
 *.pyc
+build/
+xcuserdata/
+*.xcodeproj/project.xcworkspace/
 

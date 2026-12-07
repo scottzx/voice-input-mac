@@ -11,13 +11,21 @@ XCFRAMEWORK := $(CURDIR)/Vendor/TranscribeCpp.xcframework
 # 打进 .app 的框架：本地编出来的优先，否则用 TranscribeKit 自带的 xcframework。
 BUNDLE_XCFRAMEWORK := $(firstword $(wildcard $(XCFRAMEWORK) $(TRANSCRIBEKIT)/Vendor/TranscribeCpp.xcframework))
 APP := $(CURDIR)/VoiceInputMac.app
-SWIFT_FLAGS := --configuration release
+# 所有目标共用同一个 configuration 与 scratch 目录：一次编译只产出一套可覆盖的
+# 产物，不再让 Debug / Release 两棵树各自滚存。
+SCRATCH := $(CURDIR)/.build
+CONFIG := release
+SWIFT_FLAGS := --configuration $(CONFIG) --scratch-path $(SCRATCH)
+# SwiftPM 在 scratch 根目录留一个与 configuration 同名的符号链接指向真正的
+# 产物目录（out/Products/Release），走这个链接就不用关心它的大小写与布局。
+BIN_DIR := $(SCRATCH)/$(CONFIG)
+IOS_DERIVED := $(CURDIR)/tmp/ios-derived
 export TRANSCRIBE_CPP
 
 DEVELOPER_ID_APPLICATION ?= Developer ID Application: XIAOFENG ZENG (3HJ3R6SXAL)
 DMG := $(CURDIR)/dist/VoiceInputMac-$(shell /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist 2>/dev/null || echo 0.0.0).dmg
 
-.PHONY: all setup-llama ios-proj ios-build native vendor app test run install dmg signed-dmg notarize release-dmg clean
+.PHONY: all setup-llama ios-proj ios-build native vendor app test run install dmg signed-dmg notarize release-dmg prune clean
 
 all: app
 
@@ -28,7 +36,7 @@ ios-proj: setup-llama
 	python3 scripts/generate_ios_xcodeproj.py
 
 ios-build: ios-proj
-	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO
+	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -destination 'generic/platform=iOS' -derivedDataPath "$(IOS_DERIVED)" build CODE_SIGNING_ALLOWED=NO
 
 vendor:
 	@if [ -z "$(TRANSCRIBE_CPP)" ]; then \
@@ -47,10 +55,43 @@ $(XCFRAMEWORK):
 
 app: setup-llama
 	swift build $(SWIFT_FLAGS) --product VoiceInputMac
-	TRANSCRIBE_XCFRAMEWORK_PATH="$(BUNDLE_XCFRAMEWORK)" LLAMA_XCFRAMEWORK_PATH="$(CURDIR)/Vendor/llama.xcframework" ./scripts/bundle_app.sh .build/release/VoiceInputMac "$(APP)"
+	TRANSCRIBE_XCFRAMEWORK_PATH="$(BUNDLE_XCFRAMEWORK)" LLAMA_XCFRAMEWORK_PATH="$(CURDIR)/Vendor/llama.xcframework" ./scripts/bundle_app.sh "$(BIN_DIR)/VoiceInputMac" "$(APP)"
+	@$(MAKE) prune
 
 test:
-	swift test
+	swift test $(SWIFT_FLAGS)
+	@$(MAKE) prune
+
+# 覆盖式收尾，只留当前 configuration 这一份：
+# - 其它 configuration 的 Products 树（历史遗留的 Debug 树约 218MB）
+# - 预编译第三方框架的 dSYM（llama.dSYM 单个 147MB，每次编译重新生成，本机
+#   没有 llama.cpp / transcribe.cpp 源码可对，纯占盘）
+# - 上一轮编译遗留、本次没有再引用的模块缓存副本（同一模块会按 flag 组合
+#   留下多份 .pcm）
+# 自己的 VoiceInputMac.dSYM 保留，崩溃仍可符号化。
+prune:
+	@if [ -d "$(SCRATCH)/out/Products" ]; then \
+		find "$(SCRATCH)/out/Products" -mindepth 1 -maxdepth 1 -type d ! -iname '$(CONFIG)' -exec rm -rf {} + ; \
+	fi 2>/dev/null || true
+	@rm -rf "$(SCRATCH)/out/Products"/*/llama.dSYM "$(SCRATCH)/out/Products"/*/CTranscribe.dSYM
+	@for d in SDKStatCaches.noindex; do \
+		if [ -d "$(SCRATCH)/out/$$d" ]; then find "$(SCRATCH)/out/$$d" -mindepth 1 -mtime +0 -delete 2>/dev/null; fi; \
+	done || true
+	@# 模块缓存会按 flag 组合为同一个模块留下多份 .pcm（实测 471 个文件只对应 79
+	@# 个模块）。按修改时间排序，每种模块只保留最新的一份，其余覆盖式删除。
+	@if [ -d "$(SCRATCH)/out/SDKExplicitPrecompiledModules" ]; then \
+		cd "$(SCRATCH)/out/SDKExplicitPrecompiledModules" \
+			&& ls -t1 *.pcm 2>/dev/null \
+			| awk '{n=$$1; sub(/-[0-9A-Z]*\.pcm$$/,"",n); if(!(n in keep)){keep[n]=1; next} print}' \
+			| xargs rm -f; \
+	fi || true
+	@if [ -d "$(SCRATCH)/out/ModuleCache.noindex" ]; then \
+		find "$(SCRATCH)/out/ModuleCache.noindex" -name '*.pcm' -print0 | xargs -0 ls -t1 2>/dev/null \
+			| awk '{n=$$1; sub(/.*\//,"",n); sub(/-[0-9A-Z]*\.pcm$$/,"",n); if(!(n in keep)){keep[n]=1; next} print}' \
+			| xargs rm -f; \
+		find "$(SCRATCH)/out/ModuleCache.noindex" -mindepth 1 -type d -empty -delete 2>/dev/null; \
+	fi || true
+	@echo "prune: kept one $(CONFIG) product set; scratch now $$(du -sh '$(SCRATCH)' 2>/dev/null | cut -f1)"
 
 run: app
 	open "$(APP)"
@@ -75,5 +116,5 @@ release-dmg: signed-dmg
 	./scripts/notarize.sh "$(DMG)"
 
 clean:
-	rm -rf .build tmp Vendor/TranscribeCpp.xcframework VoiceInputMac.app dist
+	rm -rf .build .swiftpm tmp Vendor/TranscribeCpp.xcframework VoiceInputMac.app dist
 	rm -f vendor/transcribe.cpp
