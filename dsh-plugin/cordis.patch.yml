@@ -1,0 +1,7 @@
+- id: ui-voice-input
+  disabled: true
+- id: speech-to-text-sensevoice
+  disabled: true
+- insert:
+    - id: voice-input-mac
+      name: '@1agents/dsh-plugin-voice-input-mac'

@@ -16,4 +16,6 @@ __pycache__/
 build/
 xcuserdata/
 *.xcodeproj/project.xcworkspace/
+dsh-plugin/node_modules/
+dsh-plugin/*.tgz
 
