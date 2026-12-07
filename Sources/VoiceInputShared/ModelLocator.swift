@@ -6,7 +6,7 @@ public enum ModelLocator {
     public static func locate(
         fileName: String = defaultFileName,
         env: [String: String] = ProcessInfo.processInfo.environment,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        home: URL = PlatformPaths.defaultHomeDirectory,
         extraRoots: [URL] = [],
         userOverride: URL? = nil
     ) -> URL? {
@@ -48,13 +48,13 @@ public enum ModelLocator {
         bundle.resourceURL?.appendingPathComponent("models")
     }
 
-    public static func defaultSharedDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+    public static func defaultSharedDirectory(home: URL = PlatformPaths.defaultHomeDirectory) -> URL {
         home.appendingPathComponent(".transcribe_models")
     }
 
     public static func defaultSharedModelURL(
         fileName: String = defaultFileName,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = PlatformPaths.defaultHomeDirectory
     ) -> URL {
         defaultSharedDirectory(home: home).appendingPathComponent(fileName)
     }

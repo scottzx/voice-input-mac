@@ -71,7 +71,7 @@ public final class CorrectionCollector: @unchecked Sendable {
     private let queue = DispatchQueue(label: "voice.input.correction-collector")
 
     public static func defaultStoreURL(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = PlatformPaths.defaultHomeDirectory
     ) -> URL {
         home
             .appendingPathComponent("Library/Application Support/VoiceInputMac", isDirectory: true)

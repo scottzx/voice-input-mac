@@ -8,7 +8,7 @@ public enum LocalModelCatalog {
     ]
 
     public static func defaultDirectories(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = PlatformPaths.defaultHomeDirectory
     ) -> [URL] {
         [
             home.appendingPathComponent(".transcribe_models"),
