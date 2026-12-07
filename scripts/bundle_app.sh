@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${1:-$ROOT/.build/release/VoiceInputMac}"
 APP="${2:-$ROOT/VoiceInputMac.app}"
 FRAMEWORK_SRC="${TRANSCRIBE_XCFRAMEWORK_PATH:-$ROOT/Vendor/TranscribeCpp.xcframework}"
+LLAMA_FRAMEWORK_SRC="${LLAMA_XCFRAMEWORK_PATH:-$ROOT/Vendor/llama.xcframework}"
 
 if [[ ! -x "$BIN" ]]; then
     echo "error: missing binary $BIN" >&2
@@ -64,10 +65,10 @@ copy_framework() {
 
 FOUND=0
 for candidate in \
-    "$(dirname "$BIN")/CTranscribe.framework" \
-    "$ROOT/.build/arm64-apple-macosx/release/CTranscribe.framework" \
     "$FRAMEWORK_SRC/macos-arm64/CTranscribe.framework" \
-    "$FRAMEWORK_SRC/macos-arm64_x86_64/CTranscribe.framework"
+    "$FRAMEWORK_SRC/macos-arm64_x86_64/CTranscribe.framework" \
+    "$(dirname "$BIN")/CTranscribe.framework" \
+    "$ROOT/.build/arm64-apple-macosx/release/CTranscribe.framework"
 do
     if copy_framework "$candidate"; then
         FOUND=1
@@ -77,6 +78,23 @@ done
 
 if [[ "$FOUND" -eq 0 ]]; then
     echo "warning: CTranscribe.framework not found; the app may fail to launch" >&2
+fi
+
+LLAMA_FOUND=0
+for candidate in \
+    "$(dirname "$BIN")/llama.framework" \
+    "$ROOT/.build/arm64-apple-macosx/release/llama.framework" \
+    "$LLAMA_FRAMEWORK_SRC/macos-arm64_x86_64/llama.framework" \
+    "$LLAMA_FRAMEWORK_SRC/macos-arm64/llama.framework"
+do
+    if copy_framework "$candidate"; then
+        LLAMA_FOUND=1
+        break
+    fi
+done
+
+if [[ "$LLAMA_FOUND" -eq 0 ]]; then
+    echo "warning: llama.framework not found; in-process local polishing may fail to launch" >&2
 fi
 
 install_name_tool -add_rpath "@executable_path/../Frameworks" \
@@ -116,10 +134,12 @@ sign_app() {
         extra+=(--timestamp=none)
         app_extra+=("${extra[@]}")
     fi
-    local fw="$APP/Contents/Frameworks/CTranscribe.framework"
-    if [[ -d "$fw" ]]; then
-        codesign --force --sign "$identity" "${extra[@]}" "$fw"
-    fi
+    for fw_name in CTranscribe.framework llama.framework; do
+        local fw="$APP/Contents/Frameworks/$fw_name"
+        if [[ -d "$fw" ]]; then
+            codesign --force --sign "$identity" "${extra[@]}" "$fw"
+        fi
+    done
     codesign --force --sign "$identity" "${app_extra[@]}" "$APP"
     codesign --verify --strict "$APP"
 }

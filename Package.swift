@@ -5,30 +5,56 @@ let package = Package(
     name: "voice-input-mac",
     platforms: [
         .macOS(.v14),
+        .iOS(.v16),
     ],
     products: [
         .executable(name: "VoiceInputMac", targets: ["VoiceInputMac"]),
         .library(name: "VoiceInputCore", targets: ["VoiceInputCore"]),
+        .library(name: "VoiceInputShared", targets: ["VoiceInputShared"]),
+        .library(name: "LocalLLMKit", targets: ["LocalLLMKit"]),
     ],
     dependencies: [
-        .package(path: "../../../工具应用/TranscribeKit"),
+        .package(path: "../../../一芥产品/voice_type/Vendor/TranscribeKit"),
     ],
     targets: [
+        .binaryTarget(
+            name: "llama",
+            path: "Vendor/llama.xcframework"
+        ),
+        .target(
+            name: "LocalLLMKit",
+            dependencies: ["llama"],
+            path: "Sources/LocalLLMKit",
+            linkerSettings: [
+                .linkedLibrary("c++"),
+                .linkedFramework("Accelerate"),
+                .linkedFramework("Foundation"),
+                .linkedFramework("Metal"),
+            ]
+        ),
+        .target(
+            name: "VoiceInputShared",
+            dependencies: [
+                .product(name: "TranscribeKit", package: "TranscribeKit"),
+                "LocalLLMKit",
+            ],
+            path: "Sources/VoiceInputShared"
+        ),
         .target(
             name: "VoiceInputCore",
             dependencies: [
-                .product(name: "TranscribeKit", package: "TranscribeKit"),
+                "VoiceInputShared",
+                "LocalLLMKit",
             ],
             path: "Sources/VoiceInputCore",
             linkerSettings: [
-                .linkedFramework("AppKit"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("AudioToolbox"),
-                .linkedFramework("CoreAudio"),
-                .linkedFramework("Carbon"),
-                .linkedFramework("ApplicationServices"),
+                .linkedFramework("AudioToolbox", .when(platforms: [.macOS])),
+                .linkedFramework("CoreAudio", .when(platforms: [.macOS])),
+                .linkedFramework("Carbon", .when(platforms: [.macOS])),
+                .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
                 .linkedFramework("CoreGraphics"),
-                .linkedFramework("Vision"),
             ]
         ),
         .executableTarget(
@@ -36,18 +62,21 @@ let package = Package(
             dependencies: ["VoiceInputCore"],
             path: "Sources/VoiceInputMac",
             linkerSettings: [
-                .linkedFramework("AppKit"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("Carbon"),
-                .linkedFramework("ApplicationServices"),
+                .linkedFramework("Carbon", .when(platforms: [.macOS])),
+                .linkedFramework("ApplicationServices", .when(platforms: [.macOS])),
                 .linkedFramework("CoreGraphics"),
-                .linkedFramework("Vision"),
             ]
         ),
         .testTarget(
             name: "VoiceInputMacTests",
-            dependencies: ["VoiceInputCore"],
+            dependencies: [
+                "VoiceInputCore",
+                "VoiceInputShared",
+                "LocalLLMKit",
+            ],
             path: "Tests/VoiceInputMacTests"
         ),
     ]
