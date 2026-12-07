@@ -100,6 +100,7 @@ final class AppState: ObservableObject {
     private var stopRequested = false
     private var pendingUtterances = 0
     private var speaking = false
+    private var lastVoiceActiveAt = Date.distantPast
     private let inputWatcher = AudioInputWatcher()
     private var missingInputSince: Date?
     private var polishSession = 0
@@ -108,6 +109,7 @@ final class AppState: ObservableObject {
     private static let inputUIDKey = "inputDeviceUID"
     private static let polisherKey = "polisherConfig"
     private static let missingInputGrace: TimeInterval = 2.0
+    private static let uncommittedVoiceGrace: TimeInterval = 0.45
 
     var isArmed: Bool {
         switch phase {
@@ -1007,6 +1009,7 @@ final class AppState: ObservableObject {
     private func startCapture() throws {
         pipeline.reset()
         speaking = false
+        lastVoiceActiveAt = .distantPast
         let pipeline = self.pipeline
         let uid = selectedInputUID.isEmpty ? nil : selectedInputUID
         try capture.start(deviceUID: uid) { [weak self] samples in
@@ -1020,14 +1023,22 @@ final class AppState: ObservableObject {
 
     private func applyAudio(_ snapshot: AudioPipeline.Snapshot) {
         guard isArmed, !stopRequested else { return }
-        speaking = snapshot.inSpeech
+        let voiceActive = snapshot.inSpeech || snapshot.voiceLikely
+        speaking = voiceActive
         level = snapshot.rms
+        if voiceActive { lastVoiceActiveAt = Date() }
         for event in snapshot.events {
             handle(event)
         }
-        if snapshot.events.isEmpty, snapshot.inSpeech, phase == .listening || phase == .transcribing {
+        if snapshot.events.isEmpty, voiceActive, phase == .listening || phase == .transcribing {
             phase = .capturing
             statusLine = "说话中"
+        }
+        // Level that never reached minSpeechFrames must not park the HUD on 说话中.
+        if phase == .capturing, !snapshot.inSpeech, pendingUtterances == 0,
+           Date().timeIntervalSince(lastVoiceActiveAt) > Self.uncommittedVoiceGrace {
+            phase = .listening
+            statusLine = listeningHint
         }
     }
 
@@ -1037,7 +1048,11 @@ final class AppState: ObservableObject {
             phase = .capturing
             statusLine = "说话中"
         case .discardedShort:
-            if pendingUtterances == 0 && !stopRequested {
+            guard pendingUtterances == 0, !stopRequested else { return }
+            if speaking {
+                phase = .capturing
+                statusLine = "说话中"
+            } else {
                 phase = .listening
                 statusLine = listeningHint
             }

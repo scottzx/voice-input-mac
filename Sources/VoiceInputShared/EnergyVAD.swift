@@ -18,6 +18,9 @@ public struct EnergyVAD: Sendable {
         public var maxUtteranceMs: Int
         /// Drop utterances shorter than this after hangover.
         public var minUtteranceMs: Int
+        /// After an utterance ends, reuse the lower end gate briefly so the next
+        /// sentence does not need to punch through the higher start threshold.
+        public var rearmMs: Int
         public var startMultiplier: Float
         public var endMultiplier: Float
         public var absStart: Float
@@ -33,6 +36,7 @@ public struct EnergyVAD: Sendable {
             hangoverMs: Int = 550,
             maxUtteranceMs: Int = 28_000,
             minUtteranceMs: Int = 280,
+            rearmMs: Int = 900,
             startMultiplier: Float = 3.6,
             endMultiplier: Float = 2.2,
             absStart: Float = 0.012,
@@ -47,6 +51,7 @@ public struct EnergyVAD: Sendable {
             self.hangoverMs = hangoverMs
             self.maxUtteranceMs = maxUtteranceMs
             self.minUtteranceMs = minUtteranceMs
+            self.rearmMs = rearmMs
             self.startMultiplier = startMultiplier
             self.endMultiplier = endMultiplier
             self.absStart = absStart
@@ -61,6 +66,7 @@ public struct EnergyVAD: Sendable {
         public var hangoverFrames: Int { max(1, hangoverMs / frameMs) }
         public var maxUtteranceSamples: Int { sampleRate * maxUtteranceMs / 1000 }
         public var minUtteranceSamples: Int { sampleRate * minUtteranceMs / 1000 }
+        public var rearmFrames: Int { max(1, rearmMs / frameMs) }
     }
 
     public enum Event: Sendable, Equatable {
@@ -73,12 +79,16 @@ public struct EnergyVAD: Sendable {
     public private(set) var inSpeech = false
     public private(set) var noiseFloor: Float = 0.003
     public private(set) var lastRMS: Float = 0
+    /// RMS cleared the end gate on the latest frame (lower than start gate).
+    public private(set) var lastVoiceLikely = false
 
     private var pending: [Float] = []
     private var preRoll: [Float] = []
     private var utterance: [Float] = []
     private var speechRun = 0
     private var silenceRun = 0
+    private var preSpeechSilenceRun = 0
+    private var framesSinceUtteranceEnd = Int.max
 
     public init(config: Config = Config()) {
         self.config = config
@@ -91,7 +101,10 @@ public struct EnergyVAD: Sendable {
         utterance = []
         speechRun = 0
         silenceRun = 0
+        preSpeechSilenceRun = 0
+        framesSinceUtteranceEnd = Int.max
         lastRMS = 0
+        lastVoiceLikely = false
     }
 
     public mutating func updateConfig(_ config: Config) {
@@ -148,20 +161,37 @@ public struct EnergyVAD: Sendable {
         lastRMS = rms
         let startGate = max(config.absStart, noiseFloor * config.startMultiplier)
         let endGate = max(config.absEnd, noiseFloor * config.endMultiplier)
-        let voiced = rms >= (inSpeech ? endGate : startGate)
+        lastVoiceLikely = rms >= endGate
+        let rearming = framesSinceUtteranceEnd < config.rearmFrames
+        let idleGate = rearming ? endGate : startGate
+        let voiced = rms >= (inSpeech ? endGate : idleGate)
 
         if !inSpeech {
-            updateNoise(rms)
+            if framesSinceUtteranceEnd < Int.max {
+                framesSinceUtteranceEnd += 1
+            }
+            // Inside the re-arm window a quieter next sentence must not ratchet the
+            // floor toward itself; outside it, keep adapting so steady ambient noise
+            // still raises the gates instead of triggering constantly.
+            if !lastVoiceLikely || !rearming {
+                updateNoise(rms)
+            }
             appendPreRoll(frame)
             if voiced {
                 speechRun += 1
+                preSpeechSilenceRun = 0
             } else {
-                speechRun = 0
+                preSpeechSilenceRun += 1
+                if preSpeechSilenceRun >= 2 {
+                    speechRun = 0
+                }
             }
             if speechRun >= config.minSpeechFrames {
                 inSpeech = true
                 silenceRun = 0
                 speechRun = 0
+                preSpeechSilenceRun = 0
+                framesSinceUtteranceEnd = Int.max
                 utterance = preRoll
                 utterance.append(contentsOf: frame)
                 preRoll = []
@@ -191,6 +221,8 @@ public struct EnergyVAD: Sendable {
         inSpeech = false
         speechRun = 0
         silenceRun = 0
+        preSpeechSilenceRun = 0
+        framesSinceUtteranceEnd = 0
         let hangoverSamples = min(utterance.count, config.hangoverFrames * config.frameSamples)
         // Keep a little hangover so plosives at the end survive, but drop long tail silence.
         let keepHangover = min(hangoverSamples, config.sampleRate * 180 / 1000)

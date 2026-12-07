@@ -6,6 +6,7 @@ public final class AudioPipeline: @unchecked Sendable {
         public var events: [EnergyVAD.Event]
         public var rms: Float
         public var inSpeech: Bool
+        public var voiceLikely: Bool
     }
 
     public let queue = DispatchQueue(label: "voice.input.audio")
@@ -24,7 +25,14 @@ public final class AudioPipeline: @unchecked Sendable {
     public func process(_ samples: [Float], then: @escaping (Snapshot) -> Void) {
         queue.async {
             let events = self.vad.process(samples)
-            then(Snapshot(events: events, rms: self.vad.lastRMS, inSpeech: self.vad.inSpeech))
+            then(
+                Snapshot(
+                    events: events,
+                    rms: self.vad.lastRMS,
+                    inSpeech: self.vad.inSpeech,
+                    voiceLikely: self.vad.lastVoiceLikely
+                )
+            )
         }
     }
 
