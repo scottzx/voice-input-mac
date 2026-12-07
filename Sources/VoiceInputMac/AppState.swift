@@ -27,6 +27,9 @@ final class AppState: ObservableObject {
     @Published var isDownloadingModel = false
     @Published var downloadProgress: Double = 0.0
     @Published var downloadStatus = ""
+    @Published var isDownloadingPolishModel = false
+    @Published var polishDownloadProgress: Double = 0.0
+    @Published var polishDownloadStatus = ""
     @Published var backendName = ""
     @Published var micGranted = false
     @Published var accessibilityTrusted = false
@@ -39,8 +42,7 @@ final class AppState: ObservableObject {
     @Published private(set) var isFetchingModels = false
     @Published private(set) var isPolishing = false
     @Published private(set) var localPolishModels: [URL] = []
-    @Published private(set) var detectedLlamaServerPath: String?
-    @Published private(set) var localLLMStatus = LocalLLMServer.Status(isRunning: false, modelPath: nil, port: nil)
+    @Published private(set) var localLLMStatus = LocalLLMStatus(isLoaded: false)
     @Published private(set) var isPreparingLocalLLM = false
     @Published private(set) var correctionCount = 0
     @Published private(set) var traceCount = 0
@@ -85,8 +87,8 @@ final class AppState: ObservableObject {
     private let transcriber = Transcriber()
     private let inserter = TextInserter()
     private let pipeline = AudioPipeline()
-    private let polisher = TextPolisher()
-    private let localLLMServer = LocalLLMServer()
+    private let localLLMEngine = LlamaEngine()
+    private lazy var polisher = TextPolisher(localBackend: localLLMEngine)
     private let correctionCollector = CorrectionCollector()
     private let traceLogger = PolishTraceLogger()
     private var observationBaselineWork: DispatchWorkItem?
@@ -180,17 +182,12 @@ final class AppState: ObservableObject {
     }
 
     func updatePolisherConfig(_ config: PolisherConfig) {
-        let currentLocalStatus = localLLMServer.status
-        let stopsManagedServer = polisherConfig.mode != .local
+        let shouldUnload = polisherConfig.mode != .local
             || config.mode != .local
             || polisherConfig.localModelPath != config.localModelPath
-            || polisherConfig.llamaServerPath != config.llamaServerPath
-            || (currentLocalStatus.isRunning
-                && polisherConfig.localPort != config.localPort
-                && currentLocalStatus.port != config.localPort)
-        if stopsManagedServer, localLLMServer.status.isRunning {
-            localLLMServer.stop()
-            localLLMStatus = localLLMServer.status
+        if shouldUnload, localLLMEngine.status.isLoaded {
+            localLLMEngine.unloadNow()
+            localLLMStatus = localLLMEngine.status
         }
         polisherConfig = config
         polisher.config = config
@@ -422,12 +419,7 @@ final class AppState: ObservableObject {
 
     func refreshLocalLLMResources() {
         localPolishModels = LocalModelCatalog.discover()
-        if polisherConfig.llamaServerPath.isEmpty {
-            detectedLlamaServerPath = LlamaServerLocator.locate()?.path
-        } else {
-            detectedLlamaServerPath = polisherConfig.llamaServerPath
-        }
-        localLLMStatus = localLLMServer.status
+        localLLMStatus = localLLMEngine.status
         if polisherConfig.mode == .local,
            polisherConfig.localModelPath.isEmpty,
            let first = localPolishModels.first {
@@ -446,8 +438,8 @@ final class AppState: ObservableObject {
     }
 
     func stopLocalLLM() {
-        localLLMServer.stop()
-        localLLMStatus = localLLMServer.status
+        localLLMEngine.unloadNow()
+        localLLMStatus = localLLMEngine.status
         statusLine = localLLMStatus.description
     }
 
@@ -469,31 +461,15 @@ final class AppState: ObservableObject {
         updatePolisherConfig(updated)
     }
 
-    func chooseLlamaServer() {
-        let panel = NSOpenPanel()
-        panel.title = "选择 llama-server"
-        panel.prompt = "使用"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard LlamaServerLocator.isExecutable(url) else {
-            errorMessage = "这个文件不是可执行的 llama-server。"
-            return
-        }
-        var updated = polisherConfig
-        updated.llamaServerPath = url.standardizedFileURL.path
-        updatePolisherConfig(updated)
-    }
-
     private func ensureLocalLLMReady(showProgress: Bool = false) async {
         if let existing = localLLMPrepareTask {
             await existing.value
             return
         }
         guard polisherConfig.mode == .local else { return }
-        guard polisherConfig.isConfigured else {
-            errorMessage = "请选择本地 GGUF 润色模型并设置有效端口。"
+        let modelURL = URL(fileURLWithPath: polisherConfig.localModelPath).standardizedFileURL
+        guard polisherConfig.isConfigured, LocalModelCatalog.isPolishModel(modelURL) else {
+            errorMessage = "请选择有效的本地 GGUF 润色模型（不能是 SenseVoice 等识别模型）。"
             return
         }
         let task = Task { @MainActor [weak self] in
@@ -504,27 +480,18 @@ final class AppState: ObservableObject {
                 self.localLLMPrepareTask = nil
             }
             if showProgress {
-                self.statusLine = "正在启动本地模型…"
+                self.statusLine = "正在加载本地模型…"
             }
             self.errorMessage = nil
             do {
-                let actualPort = try await self.localLLMServer.ensureRunning(
-                    modelPath: self.polisherConfig.localModelPath,
-                    port: self.polisherConfig.localPort,
-                    executablePath: self.polisherConfig.llamaServerPath
-                )
-                if actualPort != self.polisherConfig.localPort {
-                    var updated = self.polisherConfig
-                    updated.localPort = actualPort
-                    self.updatePolisherConfig(updated)
-                }
-                self.localLLMStatus = self.localLLMServer.status
+                try await self.localLLMEngine.ensureLoaded(modelPath: modelURL.path)
+                self.localLLMStatus = self.localLLMEngine.status
                 self.refreshLocalLLMResources()
                 if showProgress { self.statusLine = self.localLLMStatus.description }
             } catch {
-                self.localLLMStatus = self.localLLMServer.status
+                self.localLLMStatus = self.localLLMEngine.status
                 self.errorMessage = error.localizedDescription
-                if showProgress { self.statusLine = "本地模型启动失败" }
+                if showProgress { self.statusLine = "本地模型加载失败" }
             }
         }
         localLLMPrepareTask = task
@@ -577,6 +544,40 @@ final class AppState: ObservableObject {
 
     func useBundledModel() {
         useDefaultModel()
+    }
+
+    func downloadRecommendedPolishModel() {
+        guard !isDownloadingPolishModel else { return }
+        isDownloadingPolishModel = true
+        polishDownloadProgress = 0.01
+        polishDownloadStatus = "正在连接魔搭镜像源..."
+        errorMessage = nil
+
+        Task { [weak self] in
+            do {
+                let url = try await ModelDownloader().downloadRecommendedPolishModel { percent, status in
+                    Task { @MainActor in
+                        AppState.shared.polishDownloadProgress = percent
+                        AppState.shared.polishDownloadStatus = status
+                    }
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isDownloadingPolishModel = false
+                    self.polishDownloadProgress = 1.0
+                    self.polishDownloadStatus = "下载完成"
+                    var updated = self.polisherConfig
+                    updated.localModelPath = url.standardizedFileURL.path
+                    self.updatePolisherConfig(updated)
+                    self.refreshLocalLLMResources()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.isDownloadingPolishModel = false
+                    self?.errorMessage = "润色模型下载失败: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     func downloadRecommendedModel() {
@@ -883,9 +884,9 @@ final class AppState: ObservableObject {
         Task {
             if polisherConfig.mode == .local {
                 await ensureLocalLLMReady()
-                guard localLLMServer.status.isRunning else {
+                guard localLLMEngine.status.isLoaded else {
                     isPolishing = false
-                    statusLine = "本地模型启动失败"
+                    statusLine = "本地模型加载失败"
                     return
                 }
             }
@@ -997,8 +998,8 @@ final class AppState: ObservableObject {
         cancelCorrectionObservation()
         inputWatcher.stop()
         stopListening()
-        localLLMServer.stop()
-        localLLMStatus = localLLMServer.status
+        localLLMEngine.unloadNow()
+        localLLMStatus = localLLMEngine.status
         transcriber.unload()
         NSApp.terminate(nil)
     }
@@ -1104,7 +1105,7 @@ final class AppState: ObservableObject {
                 }
 
                 self.statusLine = "润色中…"
-                if self.polisherConfig.mode == .local && !self.localLLMServer.status.isRunning {
+                if self.polisherConfig.mode == .local && !self.localLLMEngine.status.isLoaded {
                     await self.ensureLocalLLMReady()
                 }
                 let polishStart = Date()

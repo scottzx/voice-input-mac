@@ -1,5 +1,6 @@
 import XCTest
 @testable import VoiceInputCore
+@testable import VoiceInputShared
 
 final class TextPolisherTests: XCTestCase {
     func testStripsThinkBlock() {

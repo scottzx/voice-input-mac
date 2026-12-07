@@ -1,4 +1,11 @@
 import Foundation
+import LocalLLMKit
+
+public protocol LocalPolishBackend: Sendable {
+    func complete(_ request: LocalLLMRequest) async throws -> String
+}
+
+extension LlamaEngine: LocalPolishBackend {}
 
 public enum PolisherMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case remote
@@ -199,9 +206,14 @@ public final class TextPolisher: @unchecked Sendable {
     }
 
     public var config: PolisherConfig
+    public var localBackend: (any LocalPolishBackend)?
 
-    public init(config: PolisherConfig = PolisherConfig()) {
+    public init(
+        config: PolisherConfig = PolisherConfig(),
+        localBackend: (any LocalPolishBackend)? = nil
+    ) {
         self.config = config
+        self.localBackend = localBackend
     }
 
     public struct PolishBatch: Equatable, Sendable {
@@ -434,6 +446,15 @@ public final class TextPolisher: @unchecked Sendable {
     }
 
     private func polishSingle(_ trimmed: String) async throws -> String {
+        if config.mode == .local, let localBackend {
+            guard config.isConfigured else { throw PolisherError.notConfigured }
+            let llmRequest = TextPolisher.makeLocalLLMRequest(for: trimmed, config: config)
+            let content = try await localBackend.complete(llmRequest)
+            let stripped = TextPolisher.stripReasoningBlocks(in: content)
+            let result = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !result.isEmpty else { throw PolisherError.empty }
+            return result
+        }
         let request = try TextPolisher.makeRequest(text: trimmed, config: config)
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -450,6 +471,29 @@ public final class TextPolisher: @unchecked Sendable {
         let result = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { throw PolisherError.empty }
         return result
+    }
+
+    public static func makeLocalLLMRequest(for text: String, config: PolisherConfig) -> LocalLLMRequest {
+        let msgs = messages(for: text, config: config).map {
+            LocalLLMMessage(role: $0["role"] ?? "user", content: $0["content"] ?? "")
+        }
+        if config.resolvedLocalPromptStyle == .personalStyle {
+            return LocalLLMRequest(
+                messages: msgs,
+                maxTokens: min(max(64, Int(Double(text.count) * 1.4) + 32), 300),
+                temperature: 0.0,
+                repeatPenalty: 1.05,
+                enableThinking: false
+            )
+        } else {
+            return LocalLLMRequest(
+                messages: msgs,
+                maxTokens: 400,
+                temperature: 0.1,
+                repeatPenalty: 1.0,
+                enableThinking: false
+            )
+        }
     }
 
     static func messages(for text: String, config: PolisherConfig) -> [[String: String]] {

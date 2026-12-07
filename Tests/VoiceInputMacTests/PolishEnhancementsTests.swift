@@ -1,5 +1,6 @@
 import XCTest
 @testable import VoiceInputCore
+@testable import VoiceInputShared
 
 final class PolishEnhancementsTests: XCTestCase {
     // MARK: - Qwen3 Personal Style Request Contract

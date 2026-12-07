@@ -88,19 +88,8 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    LabeledContent(
-                        "llama-server",
-                        value: state.detectedLlamaServerPath ?? "未检测到"
-                    )
-                    .font(.caption)
-                    HStack {
-                        Button("选择 llama-server…") {
-                            state.chooseLlamaServer()
-                        }
-                        Button("重新扫描") {
-                            state.refreshLocalLLMResources()
-                        }
-                    }
+                    LabeledContent("推理引擎", value: "内置 llama.xcframework（Metal）")
+                        .font(.caption)
                     Picker("润色模型", selection: polisherBinding.localModelPath) {
                         Text("（选择本地 GGUF）").tag("")
                         ForEach(state.localPolishModels, id: \.path) { url in
@@ -113,16 +102,33 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    Button("选择本地 GGUF…") {
-                        state.chooseLocalPolishModel()
+                    HStack {
+                        Button("选择本地 GGUF…") {
+                            state.chooseLocalPolishModel()
+                        }
+                        Button("重新扫描") {
+                            state.refreshLocalLLMResources()
+                        }
+                    }
+                    if state.isDownloadingPolishModel {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView(value: state.polishDownloadProgress)
+                            Text(state.polishDownloadStatus)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    } else if !state.localPolishModels.contains(where: { $0.lastPathComponent == ModelDownloader.defaultPolishFileName }) {
+                        Button("从魔搭极速下载 Qwen3 润色模型（378 MB）") {
+                            state.downloadRecommendedPolishModel()
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                     if state.localPolishModels.isEmpty {
-                        Text("未在常用目录发现润色 GGUF。可选择 ~/.transcribe_models 中的非 ASR 模型。")
+                        Text("未在常用目录发现润色 GGUF。可直接一键从魔搭下载，或选择 ~/.transcribe_models 中的非 ASR 模型。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    TextField("本地端口", value: polisherBinding.localPort, format: .number)
-                        .textFieldStyle(.roundedBorder)
                     Picker("提示词模板", selection: polisherBinding.localPromptStyle) {
                         ForEach(PolisherLocalPromptStyle.allCases) { style in
                             Text(style.displayName).tag(style)
@@ -137,21 +143,21 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.menu)
                     LabeledContent(
-                        "服务状态",
-                        value: state.isPreparingLocalLLM ? "启动中…" : state.localLLMStatus.description
+                        "模型状态",
+                        value: state.isPreparingLocalLLM ? "加载中…" : state.localLLMStatus.description
                     )
                     .font(.caption)
                     HStack {
-                        Button("启动本地服务") {
+                        Button("预加载模型") {
                             state.startLocalLLM()
                         }
-                        .disabled(state.isPreparingLocalLLM || state.localLLMStatus.isRunning)
-                        Button("停止本地服务") {
+                        .disabled(state.isPreparingLocalLLM || state.localLLMStatus.isLoaded)
+                        Button("释放模型") {
                             state.stopLocalLLM()
                         }
-                        .disabled(!state.localLLMStatus.isRunning && !state.isPreparingLocalLLM)
+                        .disabled(!state.localLLMStatus.isLoaded && !state.isPreparingLocalLLM)
                     }
-                    Text("自动识别模式检测到 Qwen3-style 模型时会自动关闭思考模式（temp=0.0）并启用 [口语整理] 模板与 3 条安全护栏；其它模型继续沿用 <text> 防注入模板。")
+                    Text("进程内直接调用内置 Metal 引擎，无需外部 llama-server。自动识别检测到 Qwen3-style 模型时关闭思考模式（temp=0.0）并启用 [口语整理] 模板、前缀 KV 缓存与 3 条安全护栏。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
