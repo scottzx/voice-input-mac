@@ -7,6 +7,27 @@ public final class AudioPipeline: @unchecked Sendable {
         public var rms: Float
         public var inSpeech: Bool
         public var voiceLikely: Bool
+        public var noiseFloor: Float
+        public var startGate: Float
+        public var endGate: Float
+
+        public init(
+            events: [EnergyVAD.Event],
+            rms: Float,
+            inSpeech: Bool,
+            voiceLikely: Bool,
+            noiseFloor: Float = 0,
+            startGate: Float = 0,
+            endGate: Float = 0
+        ) {
+            self.events = events
+            self.rms = rms
+            self.inSpeech = inSpeech
+            self.voiceLikely = voiceLikely
+            self.noiseFloor = noiseFloor
+            self.startGate = startGate
+            self.endGate = endGate
+        }
     }
 
     public let queue = DispatchQueue(label: "voice.input.audio")
@@ -41,7 +62,10 @@ public final class AudioPipeline: @unchecked Sendable {
                     events: events,
                     rms: self.vad.lastRMS,
                     inSpeech: self.vad.inSpeech,
-                    voiceLikely: self.vad.lastVoiceLikely
+                    voiceLikely: self.vad.lastVoiceLikely,
+                    noiseFloor: self.vad.noiseFloor,
+                    startGate: self.vad.currentStartGate,
+                    endGate: self.vad.currentEndGate
                 )
             )
         }

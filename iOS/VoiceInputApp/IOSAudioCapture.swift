@@ -19,7 +19,7 @@ final class IOSAudioCapture: @unchecked Sendable {
         }
     }
 
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     private let session = AVAudioSession.sharedInstance()
     private let converterLock = NSLock()
     private var converter: AVAudioConverter?
@@ -33,6 +33,9 @@ final class IOSAudioCapture: @unchecked Sendable {
 
     private var sampleHandler: (([Float]) -> Void)?
     private var isRunning = false
+    private var engineConfigObserver: NSObjectProtocol?
+    private var restartWorkItem: DispatchWorkItem?
+    private var lastRestartAt: Date = .distantPast
     private(set) var activeInputDescription: String = "未启动"
     private(set) var activeSampleRate: Double = 0
 
@@ -40,6 +43,7 @@ final class IOSAudioCapture: @unchecked Sendable {
     private var idleTimer: DispatchSourceTimer?
     var idleTimeout: TimeInterval = 45
     var onIdleTimeout: (() -> Void)?
+    var onRouteUpdated: ((String, Double) -> Void)?
     var onLog: ((String) -> Void)?
 
     init() {
@@ -58,7 +62,11 @@ final class IOSAudioCapture: @unchecked Sendable {
     }
 
     deinit {
+        if let engineConfigObserver {
+            NotificationCenter.default.removeObserver(engineConfigObserver)
+        }
         NotificationCenter.default.removeObserver(self)
+        restartWorkItem?.cancel()
         stopIdleTimer()
     }
 
@@ -93,7 +101,10 @@ final class IOSAudioCapture: @unchecked Sendable {
         }
     }
 
-    func start(handler: @escaping ([Float]) -> Void) throws {
+    /// Starts microphone capture asynchronously, retrying transient iOS CoreAudio format/route
+    /// races (notably `-10868` `kAudioUnitErr_FormatNotSupported` when AirPods/Bluetooth HFP or
+    /// hardware sample rates settle right after `AVAudioSession.setActive(true)`).
+    func start(handler: @escaping ([Float]) -> Void) async throws {
         if isRunning {
             sampleHandler = handler
             bumpIdleTimer()
@@ -101,9 +112,44 @@ final class IOSAudioCapture: @unchecked Sendable {
         }
         sampleHandler = handler
 
+        let retryDelaysNs: [UInt64] = [0, 140_000_000, 260_000_000]
+        var lastError: Error?
+
+        for (attempt, delayNs) in retryDelaysNs.enumerated() {
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard sampleHandler != nil else { return }
+            }
+            let preferredMode: AVAudioSession.Mode = (attempt == retryDelaysNs.count - 1) ? .default : .spokenAudio
+            do {
+                try startOnce(mode: preferredMode)
+                return
+            } catch {
+                lastError = error
+                teardownEngine()
+                let isRecoverable = Self.isRecoverableStartError(error)
+                if attempt + 1 < retryDelaysNs.count, isRecoverable {
+                    let nsErr = error as NSError
+                    onLog?("音频通路格式切换中（\(nsErr.code)），正在自动重试（\(attempt + 2)/\(retryDelaysNs.count)）…")
+                    continue
+                }
+                sampleHandler = nil
+                throw error
+            }
+        }
+
+        sampleHandler = nil
+        if let lastError {
+            throw lastError
+        }
+    }
+
+    private func startOnce(mode: AVAudioSession.Mode) throws {
+        teardownEngine()
+
         try session.setCategory(
             .playAndRecord,
-            mode: .spokenAudio,
+            mode: mode,
             options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
         )
         try session.setActive(true, options: [.notifyOthersOnDeactivation])
@@ -111,8 +157,13 @@ final class IOSAudioCapture: @unchecked Sendable {
         let routeInputs = session.currentRoute.inputs.map(\.portName).joined(separator: ", ")
         activeInputDescription = routeInputs.isEmpty ? "系统默认麦克风" : routeInputs
 
-        let input = engine.inputNode
-        let hwFormat = input.inputFormat(forBus: 0)
+        // Always create a fresh AVAudioEngine so AURemoteIO never holds a stale cached
+        // hardware format across route switches (e.g. AirPods 16/24kHz <-> Built-in 48kHz).
+        let freshEngine = AVAudioEngine()
+        let input = freshEngine.inputNode
+        let outBusFormat = input.outputFormat(forBus: 0)
+        let inBusFormat = input.inputFormat(forBus: 0)
+        let hwFormat = (outBusFormat.sampleRate > 0 && outBusFormat.channelCount > 0) ? outBusFormat : inBusFormat
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
             throw CaptureError.invalidInputFormat(sampleRate: hwFormat.sampleRate, channels: hwFormat.channelCount)
         }
@@ -133,26 +184,72 @@ final class IOSAudioCapture: @unchecked Sendable {
             self?.processInputBuffer(buffer)
         }
 
-        engine.prepare()
-        try engine.start()
+        freshEngine.prepare()
+        do {
+            try freshEngine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            freshEngine.stop()
+            freshEngine.reset()
+            throw error
+        }
+
+        engine = freshEngine
+        engineConfigObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: freshEngine,
+            queue: .main
+        ) { [weak self] _ in
+            self?.scheduleRestart(reason: "AVAudioEngineConfigurationChange")
+        }
+
         isRunning = true
+        onRouteUpdated?(activeInputDescription, activeSampleRate)
         onLog?("麦克风已启动：\(activeInputDescription) (\(Int(hwFormat.sampleRate))Hz, \(hwFormat.channelCount)ch)")
         bumpIdleTimer()
     }
 
-    func stop() {
-        guard isRunning else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        engine.reset()
-        isRunning = false
-        sampleHandler = nil
-        activeSampleRate = 0
-        activeInputDescription = "已停止"
+    private func teardownEngine() {
+        if let engineConfigObserver {
+            NotificationCenter.default.removeObserver(engineConfigObserver)
+            self.engineConfigObserver = nil
+        }
+        if let current = engine {
+            current.inputNode.removeTap(onBus: 0)
+            current.stop()
+            current.reset()
+            engine = nil
+        }
         converterLock.lock()
         converter = nil
         converterSourceFormat = nil
         converterLock.unlock()
+    }
+
+    private static func isRecoverableStartError(_ error: Error) -> Bool {
+        if case CaptureError.invalidInputFormat = error {
+            return true
+        }
+        let nsErr = error as NSError
+        // -10868: kAudioUnitErr_FormatNotSupported (classic BT HFP / route switch race)
+        // -10875: kAudioUnitErr_FailedInitialization
+        // -10863: kAudioUnitErr_CannotDoInCurrentContext
+        // 561017449 ('!rec'): AVAudioSessionErrorCodeCannotStartRecording
+        // 561145187 ('!act'): AVAudioSessionErrorCodeCannotInterruptOthers / activation race
+        return [-10868, -10875, -10863, 561017449, 561145187].contains(nsErr.code)
+    }
+
+    func stop() {
+        restartWorkItem?.cancel()
+        restartWorkItem = nil
+        let hadEngine = isRunning || engine != nil
+        teardownEngine()
+        isRunning = false
+        sampleHandler = nil
+        activeSampleRate = 0
+        if hadEngine {
+            activeInputDescription = "已停止"
+        }
         stopIdleTimer()
     }
 
@@ -183,16 +280,15 @@ final class IOSAudioCapture: @unchecked Sendable {
         switch type {
         case .began:
             if isRunning {
-                engine.pause()
+                engine?.pause()
                 onLog?("音频会话被系统中断，已暂停采集")
             }
         case .ended:
             let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt
             let shouldResume = optionsValue.map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
             if shouldResume, isRunning, sampleHandler != nil {
-                try? session.setActive(true)
-                try? engine.start()
-                onLog?("音频中断结束，已恢复采集")
+                onLog?("音频中断结束，正在恢复采集")
+                scheduleRestart(reason: "interruptionEnded")
             }
         @unknown default:
             break
@@ -205,26 +301,43 @@ final class IOSAudioCapture: @unchecked Sendable {
               let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
 
-        // Only restart on physical device changes; never restart on `.categoryChange`
+        // Only restart on physical/route changes; never restart on `.categoryChange`
         // (which is fired by our own `setCategory` call and would loop).
         switch reason {
-        case .newDeviceAvailable, .oldDeviceUnavailable:
+        case .newDeviceAvailable, .oldDeviceUnavailable, .override, .wakeFromSleep:
             onLog?("检测到音频设备切换（reason=\(reason.rawValue)），正在重建采集通路")
-            DispatchQueue.main.async { [weak self] in
-                self?.restartTap()
-            }
+            scheduleRestart(reason: "routeChange(\(reason.rawValue))")
         default:
             break
         }
     }
 
-    private func restartTap() {
-        guard isRunning, let handler = sampleHandler else { return }
-        stop()
-        do {
-            try start(handler: handler)
-        } catch {
-            onLog?("音频通路重建失败：\(error.localizedDescription)")
+    private func scheduleRestart(reason: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isRunning, self.sampleHandler != nil else { return }
+            self.restartWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.restartWorkItem = nil
+                guard self.isRunning, let handler = self.sampleHandler else { return }
+                let now = Date()
+                if now.timeIntervalSince(self.lastRestartAt) < 0.8 {
+                    return
+                }
+                self.lastRestartAt = now
+                self.isRunning = false
+                self.teardownEngine()
+                Task { @MainActor [weak self] in
+                    guard let self, self.sampleHandler != nil else { return }
+                    do {
+                        try await self.start(handler: handler)
+                    } catch {
+                        self.onLog?("音频通路重建失败（\(reason)）：\(error.localizedDescription)")
+                    }
+                }
+            }
+            self.restartWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
         }
     }
 
@@ -250,7 +363,7 @@ final class IOSAudioCapture: @unchecked Sendable {
 
         var error: NSError?
         var consumed = false
-        activeConverter.convert(to: converted, error: &error) { _, outStatus in
+        let status = activeConverter.convert(to: converted, error: &error) { _, outStatus in
             if consumed {
                 outStatus.pointee = .noDataNow
                 return nil
@@ -259,7 +372,13 @@ final class IOSAudioCapture: @unchecked Sendable {
             outStatus.pointee = .haveData
             return buffer
         }
-        guard error == nil, converted.frameLength > 0 else { return }
+        if error != nil || status == .error {
+            converterLock.lock()
+            converter?.reset()
+            converterLock.unlock()
+            return
+        }
+        guard converted.frameLength > 0 else { return }
         guard let channelData = converted.floatChannelData?[0] else { return }
 
         let count = Int(converted.frameLength)

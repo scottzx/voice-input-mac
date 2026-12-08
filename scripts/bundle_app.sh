@@ -78,6 +78,15 @@ done
 
 if [[ "$FOUND" -eq 0 ]]; then
     echo "warning: CTranscribe.framework not found; the app may fail to launch" >&2
+elif [[ -d "$APP/Contents/Frameworks/CTranscribe.framework/Versions/A" && ! -L "$APP/Contents/Frameworks/CTranscribe.framework/Versions/Current" ]]; then
+    # Normalize flattened framework copies so strict codesign never fails with "bundle format is ambiguous".
+    CT_FW="$APP/Contents/Frameworks/CTranscribe.framework"
+    rm -rf "$CT_FW/Versions/Current" "$CT_FW/CTranscribe" "$CT_FW/Headers" "$CT_FW/Modules" "$CT_FW/Resources"
+    ln -s A "$CT_FW/Versions/Current"
+    ln -s Versions/Current/CTranscribe "$CT_FW/CTranscribe"
+    ln -s Versions/Current/Headers "$CT_FW/Headers"
+    ln -s Versions/Current/Modules "$CT_FW/Modules"
+    ln -s Versions/Current/Resources "$CT_FW/Resources"
 fi
 
 LLAMA_FOUND=0

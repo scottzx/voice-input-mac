@@ -73,18 +73,34 @@ public enum YiJieTheme {
     public static let destructiveSoftUI = adaptive(light: uiHex(0xFEF2F2), dark: uiHex(0xF87171, alpha: 0.14))
     public static let destructiveBorderUI = adaptive(light: uiHex(0xFECACA), dark: uiHex(0xF87171, alpha: 0.32))
 
+    // MARK: - Adaptive Hero & Toast Tokens (Light = Warm Rice-White, Dark = Deep Forest-Green)
+    public static let heroSurfaceUI = adaptive(light: uiHex(0xFFFDF8), dark: emeraldDeepUI)
+    public static let heroBorderUI = adaptive(light: uiHex(0xDDCAA5), dark: goldLineDarkUI)
+    public static let heroBadgeBgUI = adaptive(light: uiHex(0xF5EEE0), dark: emeraldUI)
+    public static let heroBannerBgUI = adaptive(light: uiHex(0xF5EEE0), dark: emeraldUI)
+    public static let heroBannerFgUI = adaptive(light: uiHex(0x7A5A28), dark: goldLightUI)
+    public static let heroPillBgUI = adaptive(light: uiHex(0xF3EDE0), dark: emeraldUI)
+    public static let heroPillFgUI = adaptive(light: uiHex(0x4E5C56), dark: goldLightUI)
+    public static let heroPillBorderUI = adaptive(light: uiHex(0xDDD3BF), dark: goldLineDarkUI)
+    public static let toastBgUI = adaptive(light: uiHex(0xFFFDF8), dark: emeraldDeepUI)
+
     // MARK: - Keyboard Specific Tokens (UIKit)
     public static let keyboardBarBgUI = adaptive(light: uiHex(0xF6F3EA), dark: emeraldDeepUI)
     public static let keyboardBarHairlineUI = adaptive(light: uiHex(0xDFD8C8), dark: goldLineDarkUI)
     public static let keyboardIdlePillBgUI = adaptive(light: uiHex(0xFFFFFF), dark: emeraldUI)
     public static let keyboardIdlePillBorderUI = adaptive(light: uiHex(0xCCC3AE), dark: goldLineDarkUI)
-    public static let keyboardRecordingPillBgUI = adaptive(light: emeraldDeepUI, dark: emeraldUI)
-    public static let keyboardRecordingPillBorderUI = adaptive(light: emeraldMidUI, dark: goldLineDarkUI)
+    public static let keyboardRecordingPillBgUI = adaptive(light: uiHex(0xF7EFE1), dark: emeraldUI)
+    public static let keyboardRecordingPillBorderUI = adaptive(light: uiHex(0xC9986E), dark: goldLineDarkUI)
+    public static let keyboardRecordingPillTextUI = adaptive(light: uiHex(0x16231F), dark: onDarkPrimaryUI)
+    public static let keyboardRecordingMicUI = adaptive(light: uiHex(0xB3472E), dark: recordingOnDarkUI)
+    public static let keyboardRecordingLevelUI = adaptive(light: uiHex(0xB3472E), dark: goldLightUI)
+    public static let keyboardRecordingPulseUI = adaptive(light: uiHex(0xD3AC68, alpha: 0.24), dark: uiHex(0xE4C78D, alpha: 0.16))
     public static let keyboardSleepingPillBgUI = adaptive(light: uiHex(0xF5EEE0), dark: emeraldUI)
     public static let keyboardSleepingPillBorderUI = adaptive(light: uiHex(0xDDCAA5), dark: goldLineDarkUI)
     public static let keyboardSleepingPillTextUI = adaptive(light: goldInkUI, dark: goldLightUI)
-    public static let keyboardPolishOnBgUI = adaptive(light: emeraldDeepUI, dark: goldLightUI)
-    public static let keyboardPolishOnFgUI = adaptive(light: goldLightUI, dark: emeraldDeepUI)
+    public static let keyboardPolishOnBgUI = adaptive(light: uiHex(0xF2E7CF), dark: goldLightUI)
+    public static let keyboardPolishOnFgUI = adaptive(light: uiHex(0x6E5020), dark: emeraldDeepUI)
+    public static let keyboardPolishOnBorderUI = adaptive(light: uiHex(0xD2B783), dark: UIColor.clear)
     public static let keyboardPolishOffBgUI = adaptive(light: uiHex(0xF6F3EA), dark: uiHex(0x0A1C16))
     public static let keyboardPolishOffFgUI = adaptive(light: uiHex(0x66756F), dark: onDarkMutedUI)
     public static let keyboardPolishOffBorderUI = adaptive(light: uiHex(0xCCC3AE), dark: uiHex(0xE4C78D, alpha: 0.28))
@@ -123,6 +139,16 @@ public enum YiJieTheme {
     public static let textMuted = Color(uiColor: textMutedUI)
     public static let accent = Color(uiColor: accentUI)
 
+    public static let heroSurface = Color(uiColor: heroSurfaceUI)
+    public static let heroBorder = Color(uiColor: heroBorderUI)
+    public static let heroBadgeBg = Color(uiColor: heroBadgeBgUI)
+    public static let heroBannerBg = Color(uiColor: heroBannerBgUI)
+    public static let heroBannerFg = Color(uiColor: heroBannerFgUI)
+    public static let heroPillBg = Color(uiColor: heroPillBgUI)
+    public static let heroPillFg = Color(uiColor: heroPillFgUI)
+    public static let heroPillBorder = Color(uiColor: heroPillBorderUI)
+    public static let toastBg = Color(uiColor: toastBgUI)
+
     public static let recording = Color(uiColor: recordingUI)
     public static let success = Color(uiColor: successUI)
     public static let successSoft = Color(uiColor: successSoftUI)
@@ -131,6 +157,18 @@ public enum YiJieTheme {
     public static let destructive = Color(uiColor: destructiveUI)
     public static let destructiveSoft = Color(uiColor: destructiveSoftUI)
     public static let destructiveBorder = Color(uiColor: destructiveBorderUI)
+
+    /// Warm rice-gold CTA gradient for Light Mode surfaces (avoids heavy dark-green blocks).
+    public static let goldGradLight = LinearGradient(
+        stops: [
+            .init(color: Color(uiColor: uiHex(0xF8F0DC)), location: 0.0),
+            .init(color: Color(uiColor: uiHex(0xEAD6AC)), location: 0.52),
+            .init(color: Color(uiColor: uiHex(0xF4E6C4)), location: 0.85),
+            .init(color: Color(uiColor: uiHex(0xDFC48D)), location: 1.0),
+        ],
+        startPoint: UnitPoint(x: 0.06, y: 0.0),
+        endPoint: UnitPoint(x: 0.94, y: 1.0)
+    )
 
     /// Official 118° champagne-gold CTA gradient for dark emerald surfaces.
     public static let goldGradDark = LinearGradient(
@@ -148,33 +186,43 @@ public enum YiJieTheme {
     public static let softShadow = Color(uiColor: uiHex(0x0E2720, alpha: 0.12))
 }
 
-/// Official YiJie three-orbit astrolabe vector mark (SeedMark) for dark emerald surfaces.
+/// Official YiJie three-orbit astrolabe vector mark (SeedMark), adaptive for light rice-white and dark emerald surfaces.
 public struct YiJieSeedMark: View {
     public let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(size: CGFloat = 34) {
         self.size = size
     }
 
     public var body: some View {
+        let isDark = colorScheme == .dark
         Canvas { context, canvasSize in
             let s = min(canvasSize.width, canvasSize.height) / 64.0
             context.scaleBy(x: s, y: s)
 
             let primaryGrad = GraphicsContext.Shading.linearGradient(
-                Gradient(stops: [
+                Gradient(stops: isDark ? [
                     .init(color: Color(red: 0.980, green: 0.941, blue: 0.824), location: 0.0),
                     .init(color: Color(red: 0.875, green: 0.725, blue: 0.459), location: 0.44),
                     .init(color: Color(red: 0.953, green: 0.875, blue: 0.686), location: 0.78),
                     .init(color: Color(red: 0.722, green: 0.557, blue: 0.275), location: 1.0),
+                ] : [
+                    .init(color: Color(red: 0.651, green: 0.486, blue: 0.220), location: 0.0),
+                    .init(color: Color(red: 0.514, green: 0.376, blue: 0.165), location: 0.48),
+                    .init(color: Color(red: 0.710, green: 0.545, blue: 0.267), location: 0.82),
+                    .init(color: Color(red: 0.439, green: 0.318, blue: 0.133), location: 1.0),
                 ]),
                 startPoint: CGPoint(x: 5, y: 4),
                 endPoint: CGPoint(x: 59, y: 60)
             )
             let secondaryGrad = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [
+                Gradient(colors: isDark ? [
                     Color(red: 0.957, green: 0.886, blue: 0.714).opacity(0.84),
                     Color(red: 0.769, green: 0.604, blue: 0.322).opacity(0.48),
+                ] : [
+                    Color(red: 0.678, green: 0.525, blue: 0.275).opacity(0.76),
+                    Color(red: 0.541, green: 0.400, blue: 0.188).opacity(0.42),
                 ]),
                 startPoint: CGPoint(x: 4, y: 60),
                 endPoint: CGPoint(x: 60, y: 4)
@@ -200,14 +248,19 @@ public struct YiJieSeedMark: View {
             ]
             for pt in nodes {
                 let halo = Path(ellipseIn: CGRect(x: pt.x - 4.9, y: pt.y - 4.9, width: 9.8, height: 9.8))
-                context.stroke(halo, with: .color(YiJieTheme.goldLight.opacity(0.45)), lineWidth: 0.9)
+                let haloColor = isDark ? YiJieTheme.goldLight.opacity(0.45) : YiJieTheme.goldInk.opacity(0.32)
+                context.stroke(halo, with: .color(haloColor), lineWidth: 0.9)
 
                 let orb = Path(ellipseIn: CGRect(x: pt.x - 2.9, y: pt.y - 2.9, width: 5.8, height: 5.8))
                 let orbGrad = GraphicsContext.Shading.radialGradient(
-                    Gradient(stops: [
+                    Gradient(stops: isDark ? [
                         .init(color: Color(red: 1.0, green: 0.992, blue: 0.961), location: 0.0),
                         .init(color: Color(red: 0.906, green: 0.769, blue: 0.506), location: 0.55),
                         .init(color: Color(red: 0.714, green: 0.545, blue: 0.259), location: 1.0),
+                    ] : [
+                        .init(color: Color(red: 0.941, green: 0.835, blue: 0.616), location: 0.0),
+                        .init(color: Color(red: 0.663, green: 0.494, blue: 0.220), location: 0.55),
+                        .init(color: Color(red: 0.471, green: 0.341, blue: 0.141), location: 1.0),
                     ]),
                     center: CGPoint(x: pt.x - 0.85, y: pt.y - 0.85),
                     startRadius: 0,

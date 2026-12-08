@@ -82,6 +82,9 @@ public struct EnergyVAD: Sendable {
     /// RMS cleared the end gate on the latest frame (lower than start gate).
     public private(set) var lastVoiceLikely = false
 
+    public var currentStartGate: Float { max(config.absStart, noiseFloor * config.startMultiplier) }
+    public var currentEndGate: Float { max(config.absEnd, noiseFloor * config.endMultiplier) }
+
     private var pending: [Float] = []
     private var preRoll: [Float] = []
     private var utterance: [Float] = []

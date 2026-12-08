@@ -230,9 +230,9 @@ final class VoiceBarView: UIView {
         levelStack.isHidden = false
         statusLabel.text = status.statusText.isEmpty ? status.state.shortLabel : status.statusText
         let recording = status.state == .listening || status.state == .capturing
-        statusLabel.textColor = recording ? YiJieTheme.onDarkPrimaryUI : YiJieTheme.textPrimaryUI
+        statusLabel.textColor = recording ? YiJieTheme.keyboardRecordingPillTextUI : YiJieTheme.textPrimaryUI
         micIconView.image = UIImage(systemName: recording ? "mic.fill" : "mic")
-        micIconView.tintColor = recording ? YiJieTheme.recordingOnDarkUI : YiJieTheme.accentUI
+        micIconView.tintColor = recording ? YiJieTheme.keyboardRecordingMicUI : YiJieTheme.accentUI
         setRecordingAppearance(recording)
         if !recording {
             dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
@@ -251,9 +251,9 @@ final class VoiceBarView: UIView {
         // Center-peaked organic 5-bar envelope: champagne gold on dark emerald pill, emerald/gold on idle.
         let weights: [Float] = [0.55, 0.85, 1.0, 0.85, 0.55]
         let thresholds: [Float] = [0.06, 0.18, 0.34, 0.52, 0.72]
-        let activeColor: UIColor = isRecording ? YiJieTheme.goldLightUI : YiJieTheme.accentUI
+        let activeColor: UIColor = isRecording ? YiJieTheme.keyboardRecordingLevelUI : YiJieTheme.accentUI
         let inactiveColor: UIColor = isRecording
-            ? YiJieTheme.goldLightUI.withAlphaComponent(0.30)
+            ? YiJieTheme.keyboardRecordingLevelUI.withAlphaComponent(0.28)
             : YiJieTheme.textMutedUI.withAlphaComponent(0.32)
         for (index, bar) in levelBars.enumerated() {
             let active = normalized >= thresholds[index]
@@ -269,8 +269,8 @@ final class VoiceBarView: UIView {
         var config = polishButton.configuration ?? UIButton.Configuration.filled()
         config.baseBackgroundColor = polishEnabled ? YiJieTheme.keyboardPolishOnBgUI : YiJieTheme.keyboardPolishOffBgUI
         config.baseForegroundColor = polishEnabled ? YiJieTheme.keyboardPolishOnFgUI : YiJieTheme.keyboardPolishOffFgUI
-        config.background.strokeColor = polishEnabled ? .clear : YiJieTheme.keyboardPolishOffBorderUI
-        config.background.strokeWidth = polishEnabled ? 0 : 1
+        config.background.strokeColor = polishEnabled ? YiJieTheme.keyboardPolishOnBorderUI : YiJieTheme.keyboardPolishOffBorderUI
+        config.background.strokeWidth = 1
         polishButton.configuration = config
         polishButton.alpha = 1
     }
@@ -295,7 +295,7 @@ final class VoiceBarView: UIView {
             dictationButton.layer.borderWidth = 1
             dictationButton.layer.borderColor = YiJieTheme.keyboardRecordingPillBorderUI.cgColor
             let pulse = CALayer()
-            pulse.backgroundColor = YiJieTheme.goldLightUI.withAlphaComponent(0.16).cgColor
+            pulse.backgroundColor = YiJieTheme.keyboardRecordingPulseUI.cgColor
             pulse.cornerRadius = dictationButton.layer.cornerRadius
             pulse.frame = dictationButton.bounds
             dictationButton.layer.insertSublayer(pulse, at: 0)
@@ -321,7 +321,7 @@ final class VoiceBarView: UIView {
             dictationButton.layer.borderColor = YiJieTheme.keyboardSleepingPillBorderUI.cgColor
         } else if isRecording {
             dictationButton.layer.borderColor = YiJieTheme.keyboardRecordingPillBorderUI.cgColor
-            pulseLayer?.backgroundColor = YiJieTheme.goldLightUI.withAlphaComponent(0.16).cgColor
+            pulseLayer?.backgroundColor = YiJieTheme.keyboardRecordingPulseUI.cgColor
         } else {
             dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
         }

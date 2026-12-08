@@ -92,19 +92,11 @@ final class IOSVoiceController: ObservableObject {
     private enum DefaultsKey {
         static let polishEnabled = "ios.polishEnabled"
         static let hotwordsText = "ios.hotwordsText"
+        static let builtInHotwordCategories = "ios.builtInHotwordCategories"
         static let history = "ios.voiceHistory"
         static let vadPreset = "ios.vadPreset"
         static let idleTimeout = "ios.backgroundIdleTimeout"
     }
-
-    static let recommendedHotwordsText = """
-    m克 => Mac
-    麦克端 => Mac端
-    一界 => 一芥
-    一介 => 一芥
-    灵动导 => 灵动岛
-    玲珑岛 => 灵动岛
-    """
 
     @Published private(set) var state: VoiceSessionState = .inactive
     @Published private(set) var sessionActive = false
@@ -116,6 +108,9 @@ final class IOSVoiceController: ObservableObject {
         didSet { persistPreferences(); syncPolisherConfig() }
     }
     @Published var hotwordsText: String {
+        didSet { persistPreferences(); syncPolisherConfig() }
+    }
+    @Published var enabledBuiltInHotwordCategories: [HotwordPresetCategory] {
         didSet { persistPreferences(); syncPolisherConfig() }
     }
     @Published var vadPreset: VADPausePreset {
@@ -179,14 +174,12 @@ final class IOSVoiceController: ObservableObject {
     init() {
         let defaults = VoiceInputAppGroup.sharedDefaults
         let initialPolishEnabled = defaults.object(forKey: DefaultsKey.polishEnabled) as? Bool ?? true
-        let storedHotwords = defaults.string(forKey: DefaultsKey.hotwordsText)
-        let initialHotwords: String
-        if let storedHotwords, !storedHotwords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            initialHotwords = storedHotwords
-        } else if storedHotwords == nil {
-            initialHotwords = Self.recommendedHotwordsText
+        let initialHotwords = defaults.string(forKey: DefaultsKey.hotwordsText) ?? ""
+        let initialCategories: [HotwordPresetCategory]
+        if let rawList = defaults.stringArray(forKey: DefaultsKey.builtInHotwordCategories) {
+            initialCategories = rawList.compactMap(HotwordPresetCategory.init(rawValue:))
         } else {
-            initialHotwords = ""
+            initialCategories = HotwordPresetCategory.allCases
         }
         let initialPreset = defaults.string(forKey: DefaultsKey.vadPreset)
             .flatMap(VADPausePreset.init(rawValue:)) ?? .balanced
@@ -194,6 +187,7 @@ final class IOSVoiceController: ObservableObject {
         let initialIdleTimeout = BackgroundIdleTimeout(rawValue: storedIdleRaw) ?? .fiveMinutes
         polishEnabled = initialPolishEnabled
         hotwordsText = initialHotwords
+        enabledBuiltInHotwordCategories = initialCategories
         vadPreset = initialPreset
         backgroundIdleTimeout = initialIdleTimeout
         audioCapture.idleTimeout = initialIdleTimeout.seconds
@@ -206,6 +200,7 @@ final class IOSVoiceController: ObservableObject {
         config.enabled = initialPolishEnabled
         config.mode = .local
         config.hotwordsText = initialHotwords
+        config.enabledBuiltInHotwordCategories = initialCategories
         config.autoPolishDictation = true
         config.localPromptStyle = .auto
         let initialPolisher = TextPolisher(config: config, localBackend: llamaEngine)
@@ -225,6 +220,11 @@ final class IOSVoiceController: ObservableObject {
         audioCapture.onIdleTimeout = { [weak self] in
             Task { @MainActor in
                 self?.handleIdleTimeout()
+            }
+        }
+        audioCapture.onRouteUpdated = { [weak self] desc, rate in
+            Task { @MainActor in
+                self?.activeMicRoute = "\(desc) · \(Int(rate))Hz"
             }
         }
         audioCapture.onLog = { [weak self] message in
@@ -350,7 +350,7 @@ final class IOSVoiceController: ObservableObject {
             modelsReady = true
 
             // Start microphone capture immediately so user can speak without waiting for Qwen3 preload.
-            try audioCapture.start { [weak self] samples in
+            try await audioCapture.start { [weak self] samples in
                 self?.handlePCMOffMainActor(samples)
             }
             activeMicRoute = "\(audioCapture.activeInputDescription) · \(Int(audioCapture.activeSampleRate))Hz"
@@ -530,7 +530,7 @@ final class IOSVoiceController: ObservableObject {
 
     private func wireDictationEngine() {
         dictationEngine.hotwordsProvider = { [weak self] in
-            self?.hotwordsText ?? ""
+            self?.effectiveHotwordsText ?? ""
         }
         dictationEngine.shouldPolishProvider = { [weak self] afterHotwords in
             guard let self else { return false }
@@ -823,6 +823,7 @@ final class IOSVoiceController: ObservableObject {
         config.enabled = polishEnabled
         config.mode = .local
         config.hotwordsText = hotwordsText
+        config.enabledBuiltInHotwordCategories = enabledBuiltInHotwordCategories
         config.autoPolishDictation = true
         config.localModelPath = modelManager.llmModelURL.path
         polisher.config = config
@@ -832,6 +833,7 @@ final class IOSVoiceController: ObservableObject {
         let defaults = VoiceInputAppGroup.sharedDefaults
         defaults.set(polishEnabled, forKey: DefaultsKey.polishEnabled)
         defaults.set(hotwordsText, forKey: DefaultsKey.hotwordsText)
+        defaults.set(enabledBuiltInHotwordCategories.map(\.rawValue), forKey: DefaultsKey.builtInHotwordCategories)
         if let data = try? JSONEncoder().encode(history) {
             defaults.set(data, forKey: DefaultsKey.history)
         }
@@ -848,8 +850,37 @@ final class IOSVoiceController: ObservableObject {
         persistPreferences()
     }
 
-    var hotwordRuleCount: Int {
+    var effectiveHotwordRules: [HotwordRule] {
+        HotwordDictionary.mergedRules(
+            enabledBuiltInCategories: enabledBuiltInHotwordCategories,
+            customRawText: hotwordsText
+        )
+    }
+
+    var effectiveHotwordsText: String {
+        HotwordDictionary.format(effectiveHotwordRules)
+    }
+
+    var builtInHotwordCount: Int {
+        HotwordDictionary.builtInRules(for: enabledBuiltInHotwordCategories).count
+    }
+
+    var customHotwordCount: Int {
         HotwordDictionary.parse(hotwordsText).count
+    }
+
+    var hotwordRuleCount: Int {
+        effectiveHotwordRules.count
+    }
+
+    func toggleBuiltInHotwordCategory(_ category: HotwordPresetCategory, enabled: Bool) {
+        if enabled {
+            if !enabledBuiltInHotwordCategories.contains(category) {
+                enabledBuiltInHotwordCategories.append(category)
+            }
+        } else {
+            enabledBuiltInHotwordCategories.removeAll { $0 == category }
+        }
     }
 
     func addHotwordRule(wrong: String, correct: String) {
@@ -857,19 +888,14 @@ final class IOSVoiceController: ObservableObject {
         let c = correct.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !w.isEmpty, !c.isEmpty, w != c else { return }
         var rules = HotwordDictionary.parse(hotwordsText)
-        rules.removeAll { $0.wrong == w }
+        rules.removeAll { $0.wrong.lowercased() == w.lowercased() }
         rules.append(HotwordRule(wrong: w, correct: c))
         hotwordsText = HotwordDictionary.format(rules)
         log("新增纠偏热词：\(w) => \(c)")
     }
 
-    func restoreRecommendedHotwords() {
-        var rules = HotwordDictionary.parse(hotwordsText)
-        let recommended = HotwordDictionary.parse(Self.recommendedHotwordsText)
-        for rule in recommended where !rules.contains(where: { $0.wrong == rule.wrong }) {
-            rules.append(rule)
-        }
-        hotwordsText = HotwordDictionary.format(rules)
+    func enableAllBuiltInHotwords() {
+        enabledBuiltInHotwordCategories = HotwordPresetCategory.allCases
     }
 
     func copyToPasteboard(_ text: String) {

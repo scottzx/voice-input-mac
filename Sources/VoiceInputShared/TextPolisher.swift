@@ -45,6 +45,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
     public var localPromptStyle: PolisherLocalPromptStyle
     public var autoPolishDictation: Bool
     public var hotwordsText: String
+    public var enabledBuiltInHotwordCategories: [HotwordPresetCategory]
     public var collectCorrections: Bool
     public var recordPolishTraces: Bool
     /// Max characters per local LLM polish batch (0 disables splitting; splits prefer sentence endings).
@@ -65,6 +66,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         localPromptStyle: PolisherLocalPromptStyle = .auto,
         autoPolishDictation: Bool = false,
         hotwordsText: String = "",
+        enabledBuiltInHotwordCategories: [HotwordPresetCategory] = HotwordPresetCategory.allCases,
         collectCorrections: Bool = false,
         recordPolishTraces: Bool = false,
         localMaxBatchChars: Int = PolisherConfig.defaultLocalMaxBatchChars
@@ -81,6 +83,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         self.localPromptStyle = localPromptStyle
         self.autoPolishDictation = autoPolishDictation
         self.hotwordsText = hotwordsText
+        self.enabledBuiltInHotwordCategories = enabledBuiltInHotwordCategories
         self.collectCorrections = collectCorrections
         self.recordPolishTraces = recordPolishTraces
         self.localMaxBatchChars = max(0, localMaxBatchChars)
@@ -89,7 +92,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case enabled, baseURL, apiKey, model, systemPrompt
         case mode, localModelPath, localPort, llamaServerPath
-        case localPromptStyle, autoPolishDictation, hotwordsText, collectCorrections, recordPolishTraces
+        case localPromptStyle, autoPolishDictation, hotwordsText, enabledBuiltInHotwordCategories, collectCorrections, recordPolishTraces
         case localMaxBatchChars
     }
 
@@ -107,6 +110,10 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
         localPromptStyle = try container.decodeIfPresent(PolisherLocalPromptStyle.self, forKey: .localPromptStyle) ?? .auto
         autoPolishDictation = try container.decodeIfPresent(Bool.self, forKey: .autoPolishDictation) ?? false
         hotwordsText = try container.decodeIfPresent(String.self, forKey: .hotwordsText) ?? ""
+        enabledBuiltInHotwordCategories = try container.decodeIfPresent(
+            [HotwordPresetCategory].self,
+            forKey: .enabledBuiltInHotwordCategories
+        ) ?? HotwordPresetCategory.allCases
         collectCorrections = try container.decodeIfPresent(Bool.self, forKey: .collectCorrections) ?? false
         recordPolishTraces = try container.decodeIfPresent(Bool.self, forKey: .recordPolishTraces) ?? false
         localMaxBatchChars = max(
@@ -127,6 +134,18 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
             }
             return .genericFewShot
         }
+    }
+
+    /// Combined deterministic rules (enabled built-in presets + custom overrides).
+    public var effectiveHotwordRules: [HotwordRule] {
+        HotwordDictionary.mergedRules(
+            enabledBuiltInCategories: enabledBuiltInHotwordCategories,
+            customRawText: hotwordsText
+        )
+    }
+
+    public var effectiveHotwordsText: String {
+        HotwordDictionary.format(effectiveHotwordRules)
     }
 
     public var isConfigured: Bool {
@@ -377,7 +396,8 @@ public final class TextPolisher: @unchecked Sendable {
         _ text: String,
         invoke: (String) async throws -> String
     ) async throws -> GuardedPolishResult {
-        let prepared = HotwordDictionary.apply(text.trimmingCharacters(in: .whitespacesAndNewlines), rawRules: config.hotwordsText)
+        let effectiveRules = config.effectiveHotwordRules
+        let prepared = HotwordDictionary.apply(text.trimmingCharacters(in: .whitespacesAndNewlines), rules: effectiveRules)
         guard !prepared.isEmpty else {
             return GuardedPolishResult(text: prepared, usedLLM: false)
         }
@@ -386,7 +406,7 @@ public final class TextPolisher: @unchecked Sendable {
         let batches = Self.splitIntoBatches(prepared, maxChars: batchLimit)
         if batches.count <= 1 {
             let rawPolished = try await invoke(prepared)
-            let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
+            let withHotwords = HotwordDictionary.apply(rawPolished, rules: effectiveRules)
             switch PolishGuardrails.validate(input: prepared, output: withHotwords) {
             case .success(let valid):
                 return GuardedPolishResult(text: valid, usedLLM: true, rawModelOutput: withHotwords)
@@ -407,7 +427,7 @@ public final class TextPolisher: @unchecked Sendable {
 
         for batch in batches {
             let rawPolished = try await invoke(batch.text)
-            let withHotwords = HotwordDictionary.apply(rawPolished, rawRules: config.hotwordsText)
+            let withHotwords = HotwordDictionary.apply(rawPolished, rules: effectiveRules)
             rawPieces.append((withHotwords, batch.trailingNewlines))
             switch PolishGuardrails.validate(input: batch.text, output: withHotwords) {
             case .success(let valid):

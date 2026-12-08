@@ -63,6 +63,25 @@ final class PolishEnhancementsTests: XCTestCase {
         XCTAssertEqual(output, "我们在原构工场用Claude Code和Magpie做原构方案")
     }
 
+    func testBuiltInHotwordPresetsMergeWithCustomOverridesAndMatchCaseInsensitively() {
+        let merged = HotwordDictionary.mergedRules(
+            enabledBuiltInCategories: [.appleAndDevices, .devAndAI],
+            customRawText: "克劳德 -> Claude Code\n自定词 => 自定义词"
+        )
+        let output = HotwordDictionary.apply(
+            "我在麦克端和M克上用克劳德连欧盆ai写自定词",
+            rules: merged
+        )
+        XCTAssertEqual(output, "我在Mac端和Mac上用Claude Code连OpenAI写自定义词")
+
+        // Disabling appleAndDevices keeps devAndAI + custom rules only.
+        let devOnly = HotwordDictionary.mergedRules(
+            enabledBuiltInCategories: [.devAndAI],
+            customRawText: ""
+        )
+        XCTAssertEqual(HotwordDictionary.apply("麦克端和克劳德", rules: devOnly), "麦克端和Claude")
+    }
+
     // MARK: - PolishGuardrails
 
     func testGuardrailsAcceptValidPolish() {

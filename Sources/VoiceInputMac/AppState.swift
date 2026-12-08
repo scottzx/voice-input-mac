@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import os
 import UniformTypeIdentifiers
 import VoiceInputCore
 
@@ -123,7 +124,11 @@ final class AppState: ObservableObject {
     private var bridgeWatchdogTask: Task<Void, Never>?
     private var bridgeBrokerQueue: Task<Void, Never>?
     private var missingInputSince: Date?
+    private var configChangeWork: DispatchWorkItem?
+    private var lastConfigRestartAt: Date = .distantPast
+    private var lastAudioHeartbeatAt: Date = .distantPast
     private var polishSession = 0
+    private static let diagLogger = Logger(subsystem: "work.1agents.VoiceInputMac", category: "Dictation")
     private static let recordingKeyChoiceKey = "recordingKeyChoice"
     private static let customModelKey = "customModelPath"
     private static let inputUIDKey = "inputDeviceUID"
@@ -198,7 +203,7 @@ final class AppState: ObservableObject {
         refreshTraceStats()
         refreshInputDevices()
         capture.onConfigurationChange = { [weak self] in
-            Task { @MainActor in self?.handleInputDevicesChanged() }
+            Task { @MainActor in self?.handleAudioConfigurationChange() }
         }
         inputWatcher.start { [weak self] in
             Task { @MainActor in self?.handleInputDevicesChanged() }
@@ -229,7 +234,7 @@ final class AppState: ObservableObject {
     func refreshCorrectionStats() {
         let records = correctionCollector.loadAll()
         correctionCount = records.count
-        let existing = HotwordDictionary.parse(polisherConfig.hotwordsText)
+        let existing = polisherConfig.effectiveHotwordRules
         suggestedHotwords = CorrectionCollector.suggestedHotwords(
             from: records,
             minOccurrences: 2,
@@ -246,6 +251,30 @@ final class AppState: ObservableObject {
         updated.hotwordsText = HotwordDictionary.format(rules)
         updatePolisherConfig(updated)
         statusLine = "已加入 \(addedCount) 条推荐热词"
+    }
+
+    func toggleBuiltInHotwordCategory(_ category: HotwordPresetCategory, enabled: Bool) {
+        var updated = polisherConfig
+        if enabled {
+            if !updated.enabledBuiltInHotwordCategories.contains(category) {
+                updated.enabledBuiltInHotwordCategories.append(category)
+            }
+        } else {
+            updated.enabledBuiltInHotwordCategories.removeAll { $0 == category }
+        }
+        updatePolisherConfig(updated)
+    }
+
+    func addCustomHotword(wrong: String, correct: String) {
+        let w = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = correct.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !w.isEmpty, !c.isEmpty, w != c else { return }
+        var rules = HotwordDictionary.parse(polisherConfig.hotwordsText)
+        rules.removeAll { $0.wrong.lowercased() == w.lowercased() }
+        rules.append(HotwordRule(wrong: w, correct: c))
+        var updated = polisherConfig
+        updated.hotwordsText = HotwordDictionary.format(rules)
+        updatePolisherConfig(updated)
     }
 
     func refreshTraceStats() {
@@ -692,6 +721,30 @@ final class AppState: ObservableObject {
         restartCaptureKeepingUI()
     }
 
+    private func handleAudioConfigurationChange() {
+        refreshInputDevices()
+        guard isArmed, !stopRequested, phase != .preparing, !bridgeAudioFromClient else { return }
+        // AVAudioEngine invalidates its IO unit graph on configuration change even when the
+        // selected device UID is unchanged. Debounce briefly and always restart capture so the
+        // tap does not stay silently dead.
+        configChangeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.configChangeWork = nil
+            guard self.isArmed, !self.stopRequested, self.phase != .preparing, !self.bridgeAudioFromClient else { return }
+            let now = Date()
+            if now.timeIntervalSince(self.lastConfigRestartAt) < 0.8 {
+                Self.diagLogger.notice("configChange skipped (cooldown) engineRunning=\(self.capture.isRunning, privacy: .public)")
+                return
+            }
+            self.lastConfigRestartAt = now
+            Self.diagLogger.notice("configChange restarting capture engineRunning=\(self.capture.isRunning, privacy: .public) device=\(self.selectedInputUID, privacy: .public)")
+            self.restartCaptureKeepingUI()
+        }
+        configChangeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
     private func handleInputDevicesChanged() {
         let oldDefault = inputDevices.first(where: \.isDefault)?.uid
         let oldSelected = selectedInputUID
@@ -706,7 +759,8 @@ final class AppState: ObservableObject {
             && !selectedInputUID.isEmpty
             && oldDeviceID != newDeviceID
         guard isArmed, !stopRequested, phase != .preparing, !bridgeAudioFromClient else { return }
-        if selectedLost || deviceReappeared || (usingDefault && defaultChanged) {
+        if selectedLost || deviceReappeared || (usingDefault && defaultChanged) || !capture.isRunning {
+            Self.diagLogger.notice("inputDevicesChanged restarting capture selectedLost=\(selectedLost, privacy: .public) reappeared=\(deviceReappeared, privacy: .public) defaultChanged=\(defaultChanged, privacy: .public) engineRunning=\(self.capture.isRunning, privacy: .public)")
             restartCaptureKeepingUI()
         }
     }
@@ -865,7 +919,10 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
+        Self.diagLogger.notice("stopListening phase=\(self.phase.rawValue, privacy: .public) pending=\(self.dictationEngine.pendingUtterances, privacy: .public) buffers=\(self.capture.deliveredBufferCount, privacy: .public)")
         stopRequested = true
+        configChangeWork?.cancel()
+        configChangeWork = nil
         capture.stop()
         dictationEngine.flushActiveSpeech { [weak self] in
             guard let self else { return }
@@ -925,7 +982,7 @@ final class AppState: ObservableObject {
             }
             guard self.polishSession == session else { return }
             let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
-            let afterHotwords = HotwordDictionary.apply(trimmedInput, rawRules: polisherConfig.hotwordsText)
+            let afterHotwords = HotwordDictionary.apply(trimmedInput, rules: polisherConfig.effectiveHotwordRules)
             let polishStart = Date()
             do {
                 statusLine = "整理中…"
@@ -1050,7 +1107,7 @@ final class AppState: ObservableObject {
 
     private func wireDictationEngine() {
         dictationEngine.hotwordsProvider = { [weak self] in
-            self?.polisherConfig.hotwordsText ?? ""
+            self?.polisherConfig.effectiveHotwordsText ?? ""
         }
         dictationEngine.shouldPolishProvider = { [weak self] afterHotwords in
             guard let self else { return false }
@@ -1070,9 +1127,11 @@ final class AppState: ObservableObject {
             guard let self else { return }
             switch event {
             case .speechStart:
+                Self.diagLogger.notice("phaseEvent=speechStart pending=\(self.dictationEngine.pendingUtterances, privacy: .public)")
                 self.phase = .capturing
                 self.statusLine = "说话中"
             case .discardedShort:
+                Self.diagLogger.notice("phaseEvent=discardedShort pending=\(self.dictationEngine.pendingUtterances, privacy: .public) speaking=\(self.speaking, privacy: .public)")
                 guard self.dictationEngine.pendingUtterances == 0, !self.stopRequested else { return }
                 if self.speaking {
                     self.phase = .capturing
@@ -1082,11 +1141,14 @@ final class AppState: ObservableObject {
                     self.statusLine = self.listeningHint
                 }
             case .transcribingStarted:
+                Self.diagLogger.notice("phaseEvent=transcribingStarted pending=\(self.dictationEngine.pendingUtterances, privacy: .public)")
                 self.phase = .transcribing
                 self.statusLine = "识别中"
             case .polishingStarted:
+                Self.diagLogger.notice("phaseEvent=polishingStarted pending=\(self.dictationEngine.pendingUtterances, privacy: .public)")
                 self.statusLine = "润色中…"
             case .asrFailed(let error):
+                Self.diagLogger.error("phaseEvent=asrFailed err=\(error.localizedDescription, privacy: .public)")
                 self.errorMessage = error.localizedDescription
                 self.statusLine = "识别失败"
                 if let sid = self.activeBridgeSessionId {
@@ -1096,11 +1158,15 @@ final class AppState: ObservableObject {
                     }
                 }
             case .utteranceIdle:
+                Self.diagLogger.notice("phaseEvent=utteranceIdle pending=\(self.dictationEngine.pendingUtterances, privacy: .public) speaking=\(self.speaking, privacy: .public)")
                 self.restorePhaseAfterUtterance()
             }
         }
         dictationEngine.onUtteranceUpdate = { [weak self] update in
             self?.handleSharedUtteranceUpdate(update)
+        }
+        dictationEngine.onLog = { message in
+            Self.diagLogger.notice("engineLog=\(message, privacy: .public)")
         }
     }
 
@@ -1129,6 +1195,20 @@ final class AppState: ObservableObject {
 
     private func applyAudio(_ snapshot: AudioPipeline.Snapshot) {
         guard isArmed, !stopRequested else { return }
+        let now = Date()
+        if !snapshot.events.isEmpty {
+            let desc = snapshot.events.map { ev -> String in
+                switch ev {
+                case .speechStart: return "speechStart"
+                case .discardedShort: return "discardedShort"
+                case .speechEnd(let pcm): return "speechEnd(\(pcm.count))"
+                }
+            }.joined(separator: ",")
+            Self.diagLogger.notice("vadEvents=[\(desc, privacy: .public)] rms=\(snapshot.rms, format: .fixed(precision: 4), privacy: .public) floor=\(snapshot.noiseFloor, format: .fixed(precision: 4), privacy: .public) startG=\(snapshot.startGate, format: .fixed(precision: 4), privacy: .public) endG=\(snapshot.endGate, format: .fixed(precision: 4), privacy: .public) phase=\(self.phase.rawValue, privacy: .public)")
+        } else if now.timeIntervalSince(lastAudioHeartbeatAt) >= 2.5 {
+            lastAudioHeartbeatAt = now
+            Self.diagLogger.debug("heartbeat phase=\(self.phase.rawValue, privacy: .public) inSpeech=\(snapshot.inSpeech, privacy: .public) likely=\(snapshot.voiceLikely, privacy: .public) rms=\(snapshot.rms, format: .fixed(precision: 4), privacy: .public) floor=\(snapshot.noiseFloor, format: .fixed(precision: 4), privacy: .public) startG=\(snapshot.startGate, format: .fixed(precision: 4), privacy: .public) endG=\(snapshot.endGate, format: .fixed(precision: 4), privacy: .public) pending=\(self.dictationEngine.pendingUtterances, privacy: .public) engineRunning=\(self.capture.isRunning, privacy: .public) bufs=\(self.capture.deliveredBufferCount, privacy: .public)")
+        }
         let voiceActive = snapshot.inSpeech || snapshot.voiceLikely
         speaking = voiceActive
         level = snapshot.rms
@@ -1136,7 +1216,7 @@ final class AppState: ObservableObject {
             let rms = snapshot.rms
             Task { await bridgeServer.broker.updateLevel(sessionId: sid, level: rms) }
         }
-        if voiceActive { lastVoiceActiveAt = Date() }
+        if voiceActive { lastVoiceActiveAt = now }
         if snapshot.events.isEmpty, voiceActive, phase == .listening || phase == .transcribing {
             phase = .capturing
             statusLine = "说话中"
@@ -1144,7 +1224,7 @@ final class AppState: ObservableObject {
         dictationEngine.handleAudioSnapshot(snapshot)
         // Level that never reached minSpeechFrames must not park the HUD on 说话中.
         if phase == .capturing, !snapshot.inSpeech, dictationEngine.pendingUtterances == 0,
-           Date().timeIntervalSince(lastVoiceActiveAt) > Self.uncommittedVoiceGrace {
+           now.timeIntervalSince(lastVoiceActiveAt) > Self.uncommittedVoiceGrace {
             phase = .listening
             statusLine = listeningHint
         }
@@ -1197,10 +1277,18 @@ final class AppState: ObservableObject {
 
         accessibilityTrusted = inserter.isTrusted
         var wrote = true
+        let opKind: String
         if let operation {
+            switch operation {
+            case .insert(let t): opKind = "insert(\(t.count))"
+            case .replace(let del, let ins): opKind = "replace(del=\(del),ins=\(ins.count))"
+            }
             wrote = inserter.apply(operation)
             lastInlineEditAt = Date()
+        } else {
+            opKind = "none"
         }
+        Self.diagLogger.notice("utteranceUpdate stage=\(update.stage.rawValue, privacy: .public) id=\(String(update.utteranceId.prefix(6)), privacy: .public) textLen=\(update.text.count, privacy: .public) usedLLM=\(update.usedLLM, privacy: .public) op=\(opKind, privacy: .public) wrote=\(wrote, privacy: .public) trusted=\(self.accessibilityTrusted, privacy: .public) bundle=\(currentBundle ?? "<nil>", privacy: .public)")
 
         if !wrote || !inserter.isTrusted {
             errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
@@ -1211,7 +1299,7 @@ final class AppState: ObservableObject {
             guard !update.text.isEmpty else { return }
             lastPasted = update.text
             lastTranscript = update.text
-            let afterHotwords = HotwordDictionary.apply(update.rawASR, rawRules: polisherConfig.hotwordsText)
+            let afterHotwords = HotwordDictionary.apply(update.rawASR, rules: polisherConfig.effectiveHotwordRules)
             let source = update.polishLatencyMs != nil ? "dictation_auto" : "dictation_direct"
             let traceId = recordPolishTraceIfEnabled(
                 source: source,
@@ -1455,7 +1543,7 @@ final class AppState: ObservableObject {
             guard !update.text.isEmpty else { return }
             bridgeLastPasted = update.text
             lastTranscript = update.text
-            let afterHotwords = HotwordDictionary.apply(update.rawASR, rawRules: polisherConfig.hotwordsText)
+            let afterHotwords = HotwordDictionary.apply(update.rawASR, rules: polisherConfig.effectiveHotwordRules)
             let source = update.polishLatencyMs != nil ? "dictation_auto_bridge" : "dictation_direct_bridge"
             _ = recordPolishTraceIfEnabled(
                 source: source,

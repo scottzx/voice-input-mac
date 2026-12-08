@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import VoiceInputShared
 
 private enum AppTab: Hashable {
     case voice
@@ -40,7 +41,8 @@ struct ContentView: View {
 
             SettingsTab(
                 showLLMImporter: $showLLMImporter,
-                alertMessage: $alertMessage
+                alertMessage: $alertMessage,
+                onAddRule: { hotwordDraft = HotwordCorrectionDraft(sampleText: "") }
             )
             .tabItem {
                 Label("设置", systemImage: "slider.horizontal.3")
@@ -52,11 +54,11 @@ struct ContentView: View {
             if let toast = copiedToastText {
                 Text(toast)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(YiJieTheme.onDarkPrimary)
+                    .foregroundStyle(YiJieTheme.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(YiJieTheme.emeraldDeep, in: Capsule())
-                    .overlay(Capsule().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1))
+                    .background(YiJieTheme.toastBg, in: Capsule())
+                    .overlay(Capsule().strokeBorder(YiJieTheme.goldBorder, lineWidth: 1))
                     .shadow(color: YiJieTheme.softShadow, radius: 12, y: 6)
                     .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -147,9 +149,9 @@ private struct VoiceHomeTab: View {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(YiJieTheme.emerald)
+                            .fill(YiJieTheme.heroBadgeBg)
                             .frame(width: 46, height: 46)
-                            .overlay(Circle().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1))
+                            .overlay(Circle().strokeBorder(YiJieTheme.heroBorder, lineWidth: 1))
                         YiJieSeedMark(size: 30)
                     }
                     VStack(alignment: .leading, spacing: 3) {
@@ -159,11 +161,11 @@ private struct VoiceHomeTab: View {
                                 .frame(width: 7, height: 7)
                             Text(controller.sessionActive ? "后台语音已开启" : "后台语音未开启")
                                 .font(.headline)
-                                .foregroundStyle(YiJieTheme.onDarkPrimary)
+                                .foregroundStyle(YiJieTheme.textPrimary)
                         }
                         Text(heroSubtitle)
                             .font(.caption)
-                            .foregroundStyle(YiJieTheme.onDarkBody)
+                            .foregroundStyle(YiJieTheme.textBody)
                     }
                     Spacer()
                 }
@@ -176,30 +178,30 @@ private struct VoiceHomeTab: View {
                             .font(.caption.weight(.medium))
                         Spacer()
                     }
-                    .foregroundStyle(YiJieTheme.goldLight)
+                    .foregroundStyle(YiJieTheme.heroBannerFg)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(YiJieTheme.emerald, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
+                    .background(YiJieTheme.heroBannerBg, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
-                            .strokeBorder(YiJieTheme.goldLineDark, lineWidth: 0.75)
+                            .strokeBorder(YiJieTheme.heroBorder, lineWidth: 0.75)
                     )
                 }
 
                 if let error = controller.errorMessage {
                     Text(error)
                         .font(.footnote)
-                        .foregroundStyle(YiJieTheme.recordingOnDark)
+                        .foregroundStyle(YiJieTheme.recording)
                 }
 
                 HStack(spacing: 6) {
                     StatusPill(
                         label: controller.modelManager.asrStatus.isReady ? "SenseVoice 就绪" : "缺识别模型",
-                        tone: .onDark
+                        tone: .hero
                     )
-                    StatusPill(label: llmPillLabel, tone: .onDark)
+                    StatusPill(label: llmPillLabel, tone: .hero)
                     if controller.memoryFootprintMB > 0 {
-                        StatusPill(label: "\(controller.memoryFootprintMB) MB", tone: .onDark)
+                        StatusPill(label: "\(controller.memoryFootprintMB) MB", tone: .hero)
                     }
                 }
 
@@ -212,7 +214,7 @@ private struct VoiceHomeTab: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(YiJieDarkHeroButtonStyle(prominent: true))
+                    .buttonStyle(YiJieHeroButtonStyle(prominent: true))
                 } else {
                     Button {
                         controller.toggleSession()
@@ -225,16 +227,16 @@ private struct VoiceHomeTab: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                     }
-                    .buttonStyle(YiJieDarkHeroButtonStyle(prominent: !controller.sessionActive))
+                    .buttonStyle(YiJieHeroButtonStyle(prominent: !controller.sessionActive))
                 }
             }
             .padding(.vertical, 8)
             .listRowBackground(
                 RoundedRectangle(cornerRadius: YiJieTheme.Radius.card, style: .continuous)
-                    .fill(YiJieTheme.emeraldDeep)
+                    .fill(YiJieTheme.heroSurface)
                     .overlay(
                         RoundedRectangle(cornerRadius: YiJieTheme.Radius.card, style: .continuous)
-                            .strokeBorder(YiJieTheme.goldLineDark, lineWidth: 0.75)
+                            .strokeBorder(YiJieTheme.heroBorder, lineWidth: 0.9)
                     )
             )
             .listRowSeparator(.hidden)
@@ -384,13 +386,13 @@ private struct VoiceHomeTab: View {
     private var statusDotColor: Color {
         switch controller.state {
         case .listening, .capturing:
-            return YiJieTheme.recordingOnDark
+            return YiJieTheme.recording
         case .ready, .transcribing, .polishing, .preparing:
-            return Color(red: 0.557, green: 0.788, blue: 0.682) // #8EC9AE low-saturation emerald on dark
+            return YiJieTheme.success
         case .error:
-            return YiJieTheme.goldLight
+            return YiJieTheme.warning
         case .inactive:
-            return YiJieTheme.onDarkMuted
+            return YiJieTheme.textMuted
         }
     }
 
@@ -568,6 +570,7 @@ private struct SettingsTab: View {
     @EnvironmentObject private var controller: IOSVoiceController
     @Binding var showLLMImporter: Bool
     @Binding var alertMessage: String?
+    let onAddRule: () -> Void
     @State private var showKeyboardGuide = false
     @State private var showDiagnostics = false
 
@@ -592,38 +595,77 @@ private struct SettingsTab: View {
 
     private var hotwordsSection: some View {
         Section {
-            TextEditor(text: $controller.hotwordsText)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .frame(minHeight: 110)
-                .font(.callout.monospaced())
-                .foregroundStyle(YiJieTheme.textPrimary)
-                .background(YiJieTheme.canvas, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
-                        .strokeBorder(YiJieTheme.borderStrong, lineWidth: 1)
-                )
+            ForEach(HotwordPresetCategory.allCases) { category in
+                Toggle(isOn: Binding(
+                    get: { controller.enabledBuiltInHotwordCategories.contains(category) },
+                    set: { controller.toggleBuiltInHotwordCategory(category, enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(category.displayName)（\(category.rules.count) 条）")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(YiJieTheme.textPrimary)
+                        Text(category.subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(YiJieTheme.textMuted)
+                            .lineLimit(2)
+                    }
+                }
+                .tint(YiJieTheme.accent)
                 .listRowBackground(YiJieTheme.surface)
                 .listRowSeparatorTint(YiJieTheme.hairline)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("个人自定义词库（\(controller.customHotwordCount) 条）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(YiJieTheme.textBody)
+                    Spacer()
+                    Button {
+                        onAddRule()
+                    } label: {
+                        Label("快捷添加", systemImage: "plus")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(YiJieTheme.accent)
+                }
+
+                TextEditor(text: $controller.hotwordsText)
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .frame(minHeight: 96)
+                    .font(.callout.monospaced())
+                    .foregroundStyle(YiJieTheme.textPrimary)
+                    .background(YiJieTheme.canvas, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
+                            .strokeBorder(YiJieTheme.borderStrong, lineWidth: 1)
+                    )
+            }
+            .padding(.vertical, 2)
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
 
             HStack {
-                Text("已生效 \(controller.hotwordRuleCount) 条规则")
+                Text("共生效 \(controller.hotwordRuleCount) 条（内置 \(controller.builtInHotwordCount) + 自定义 \(controller.customHotwordCount)）")
                     .font(.caption)
                     .foregroundStyle(YiJieTheme.textMuted)
                 Spacer()
-                Button("补全推荐词") {
-                    controller.restoreRecommendedHotwords()
+                if controller.enabledBuiltInHotwordCategories.count < HotwordPresetCategory.allCases.count {
+                    Button("全开内置词") {
+                        controller.enableAllBuiltInHotwords()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(YiJieTheme.accent)
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(YiJieTheme.accent)
             }
             .listRowBackground(YiJieTheme.surface)
             .listRowSeparatorTint(YiJieTheme.hairline)
         } header: {
-            Text("热词与纠偏词典")
+            Text("识别后热词替换")
                 .foregroundStyle(YiJieTheme.textMuted)
         } footer: {
-            Text("每行一条「错词 => 正确词」，识别与流式出字时实时生效（如：m克 => Mac、灵动导 => 灵动岛）。")
+            Text("识别出字后按最长词优先确定性替换（不开润色也生效）。每行一条「错词 -> 正确词」，个人规则优先级高于内置词库。")
                 .foregroundStyle(YiJieTheme.textMuted)
         }
     }
@@ -807,7 +849,7 @@ private struct ModelsSectionView: View {
 }
 
 private enum StatusPillTone {
-    case onDark
+    case hero
     case emerald
     case neutral
 }
@@ -828,7 +870,7 @@ private struct StatusPill: View {
 
     private var fgColor: Color {
         switch tone {
-        case .onDark: return YiJieTheme.goldLight
+        case .hero: return YiJieTheme.heroPillFg
         case .emerald: return YiJieTheme.success
         case .neutral: return YiJieTheme.textMuted
         }
@@ -836,7 +878,7 @@ private struct StatusPill: View {
 
     private var bgColor: Color {
         switch tone {
-        case .onDark: return YiJieTheme.emerald
+        case .hero: return YiJieTheme.heroPillBg
         case .emerald: return YiJieTheme.emeraldSoft
         case .neutral: return YiJieTheme.canvasAlt
         }
@@ -844,32 +886,38 @@ private struct StatusPill: View {
 
     private var borderColor: Color {
         switch tone {
-        case .onDark: return YiJieTheme.goldLineDark
+        case .hero: return YiJieTheme.heroPillBorder
         case .emerald: return YiJieTheme.emeraldLine
         case .neutral: return YiJieTheme.hairline
         }
     }
 }
 
-/// Hero CTA button on the deep emerald card:
-/// - prominent: official 118° champagne gold gradient + deep emerald text
-/// - secondary: transparent + gold hairline border + ivory text
-private struct YiJieDarkHeroButtonStyle: ButtonStyle {
+/// Adaptive Hero CTA button:
+/// - Light mode: warm champagne-gold fill + dark ink (no heavy forest-green block)
+/// - Dark mode: official 118° champagne-gold gradient on deep forest-green card
+private struct YiJieHeroButtonStyle: ButtonStyle {
     let prominent: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
+        let isDark = colorScheme == .dark
         configuration.label
-            .foregroundStyle(prominent ? YiJieTheme.emeraldDeep : YiJieTheme.onDarkPrimary)
+            .foregroundStyle(prominent ? YiJieTheme.emeraldDeep : YiJieTheme.textPrimary)
             .background {
                 if prominent {
                     RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
-                        .fill(YiJieTheme.goldGradDark)
-                } else {
-                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
-                        .fill(YiJieTheme.emerald.opacity(0.45))
+                        .fill(isDark ? YiJieTheme.goldGradDark : YiJieTheme.goldGradLight)
                         .overlay(
                             RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
-                                .strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1)
+                                .strokeBorder(isDark ? Color.clear : YiJieTheme.goldBorder, lineWidth: 1)
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                        .fill(isDark ? YiJieTheme.emerald.opacity(0.45) : YiJieTheme.canvasAlt)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                                .strokeBorder(isDark ? YiJieTheme.goldLineDark : YiJieTheme.borderStrong, lineWidth: 1)
                         )
                 }
             }
@@ -877,23 +925,23 @@ private struct YiJieDarkHeroButtonStyle: ButtonStyle {
     }
 }
 
-/// Surface button for light/dark cards (e.g. trial dictation button & WakeSheet actions).
+/// Surface button for light/dark cards (e.g. trial dictation button).
 private struct YiJieSurfaceButtonStyle: ButtonStyle {
     let prominent: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
+        let isDark = colorScheme == .dark
         configuration.label
-            .foregroundStyle(prominentForeground)
+            .foregroundStyle(prominent ? YiJieTheme.emeraldDeep : YiJieTheme.textPrimary)
             .background {
                 if prominent {
-                    if colorScheme == .dark {
-                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
-                            .fill(YiJieTheme.goldGradDark)
-                    } else {
-                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
-                            .fill(YiJieTheme.emeraldDeep)
-                    }
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                        .fill(isDark ? YiJieTheme.goldGradDark : YiJieTheme.goldGradLight)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                                .strokeBorder(isDark ? Color.clear : YiJieTheme.goldBorder, lineWidth: 1)
+                        )
                 } else {
                     RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
                         .fill(YiJieTheme.surface)
@@ -904,11 +952,6 @@ private struct YiJieSurfaceButtonStyle: ButtonStyle {
                 }
             }
             .opacity(configuration.isPressed ? 0.80 : 1.0)
-    }
-
-    private var prominentForeground: Color {
-        if !prominent { return YiJieTheme.textPrimary }
-        return colorScheme == .dark ? YiJieTheme.emeraldDeep : YiJieTheme.onDarkPrimary
     }
 }
 

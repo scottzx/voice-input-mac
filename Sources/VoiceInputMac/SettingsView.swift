@@ -3,6 +3,8 @@ import VoiceInputCore
 
 struct SettingsView: View {
     @EnvironmentObject private var state: AppState
+    @State private var newHotwordWrong = ""
+    @State private var newHotwordCorrect = ""
 
     var body: some View {
         Form {
@@ -161,14 +163,6 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                DisclosureGroup("个人热词纠错表（\(HotwordDictionary.parse(state.polisherConfig.hotwordsText).count) 条）") {
-                    TextEditor(text: polisherBinding.hotwordsText)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(minHeight: 72)
-                    Text("每行一条：错词 => 正确词（如 元购工场 => 原构工场、克劳德 => Claude），按最长优先确定性替换。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 Toggle("本地采集手动纠偏数据", isOn: polisherBinding.collectCorrections)
                 Toggle("全量记录转写与润色轨迹（供强模型离线打标）", isOn: polisherBinding.recordPolishTraces)
                 if state.polisherConfig.recordPolishTraces || state.traceCount > 0 {
@@ -213,6 +207,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            hotwordsSection
             Section("模型") {
                 if let path = state.modelPath {
                     let desc: String = {
@@ -279,6 +274,59 @@ struct SettingsView: View {
             state.refreshPermissions()
             state.refreshInputDevices()
             state.refreshLocalLLMResources()
+        }
+    }
+
+    private var hotwordsSection: some View {
+        let builtInCount = HotwordDictionary.builtInRules(for: state.polisherConfig.enabledBuiltInHotwordCategories).count
+        let customCount = HotwordDictionary.parse(state.polisherConfig.hotwordsText).count
+        let effectiveCount = state.polisherConfig.effectiveHotwordRules.count
+
+        return Section("识别后热词替换") {
+            Text("识别出字后按最长词优先确定性替换（不开大模型润色也生效）。当前共生效 \(effectiveCount) 条：内置 \(builtInCount) 条 + 自定义 \(customCount) 条。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach(HotwordPresetCategory.allCases) { category in
+                Toggle(isOn: Binding(
+                    get: { state.polisherConfig.enabledBuiltInHotwordCategories.contains(category) },
+                    set: { state.toggleBuiltInHotwordCategory(category, enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(category.displayName)（\(category.rules.count) 条）")
+                        Text(category.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField("听错的词（如 麦克端）", text: $newHotwordWrong)
+                    .textFieldStyle(.roundedBorder)
+                Text("→")
+                    .foregroundStyle(.secondary)
+                TextField("正确词（如 Mac端）", text: $newHotwordCorrect)
+                    .textFieldStyle(.roundedBorder)
+                Button("添加") {
+                    state.addCustomHotword(wrong: newHotwordWrong, correct: newHotwordCorrect)
+                    newHotwordWrong = ""
+                    newHotwordCorrect = ""
+                }
+                .disabled(
+                    newHotwordWrong.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || newHotwordCorrect.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+
+            DisclosureGroup("编辑个人自定义词库（\(customCount) 条）") {
+                TextEditor(text: polisherBinding.hotwordsText)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(minHeight: 84)
+                Text("每行一条，支持 错词 -> 正确词 或 错词 => 正确词；个人规则优先级高于内置词库。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
