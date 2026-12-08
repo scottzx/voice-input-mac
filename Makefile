@@ -25,7 +25,7 @@ export TRANSCRIBE_CPP
 DEVELOPER_ID_APPLICATION ?= Developer ID Application: XIAOFENG ZENG (3HJ3R6SXAL)
 DMG := $(CURDIR)/dist/VoiceInputMac-$(shell /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist 2>/dev/null || echo 0.0.0).dmg
 
-.PHONY: all setup-llama ios-proj ios-build ios-deploy ios-ipa ios-ota native vendor app test run install dmg signed-dmg notarize release-dmg prune clean
+.PHONY: all setup-llama ios-proj ios-build ios-deploy ios-ipa ios-ota ios-testflight native vendor app test run install dmg signed-dmg notarize release-dmg prune clean
 
 all: app
 
@@ -55,6 +55,9 @@ ios-ipa: ios-proj
 
 ios-ota: ios-ipa
 	tailscale serve --bg --https=8466 http://127.0.0.1:18466
+
+ios-testflight:
+	./scripts/publish_testflight.sh
 
 vendor:
 	@if [ -z "$(TRANSCRIBE_CPP)" ]; then \

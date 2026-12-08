@@ -20,6 +20,8 @@ PROJECT_DIR = IOS_DIR / "VoiceInputiOS.xcodeproj"
 TEAM_ID = os.environ.get("DEVELOPMENT_TEAM", "3HJ3R6SXAL")
 DEPLOYMENT_TARGET = "16.4"
 BUNDLE_PREFIX = "work.1agents.VoiceInput"
+MARKETING_VERSION = os.environ.get("IOS_MARKETING_VERSION", "0.4.0")
+BUILD_NUMBER = os.environ.get("IOS_BUILD_NUMBER", "1")
 
 
 def make_id(seed: str) -> str:
@@ -467,11 +469,11 @@ def generate() -> None:
         "CLANG_ENABLE_MODULES": "YES",
         "CLANG_ENABLE_OBJC_ARC": "YES",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "1",
+        "CURRENT_PROJECT_VERSION": BUILD_NUMBER,
         "DEVELOPMENT_TEAM": TEAM_ID,
         "ENABLE_STRICT_OBJC_MSGSEND": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": DEPLOYMENT_TARGET,
-        "MARKETING_VERSION": "0.4.0",
+        "MARKETING_VERSION": MARKETING_VERSION,
         "SDKROOT": "iphoneos",
         "SUPPORTED_PLATFORMS": "iphoneos",
         "SWIFT_VERSION": "5.0",
@@ -509,13 +511,13 @@ def generate() -> None:
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
     }
-    emit_cfg(app_debug, "Debug", {
-        **app_common,
+    app_signing = {
         "CODE_SIGN_STYLE": "Manual",
         "CODE_SIGN_IDENTITY": "2AF5653B879560281EC341FA62A7653FD029BB7D",
         "PROVISIONING_PROFILE_SPECIFIER": "VoiceInput iOS Dev",
-    })
-    emit_cfg(app_release, "Release", app_common)
+    }
+    emit_cfg(app_debug, "Debug", {**app_common, **app_signing})
+    emit_cfg(app_release, "Release", {**app_common, **app_signing})
 
     kb_common = {
         "APPLICATION_EXTENSION_API_ONLY": "YES",
@@ -527,13 +529,13 @@ def generate() -> None:
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SKIP_INSTALL": "YES",
     }
-    emit_cfg(kb_debug, "Debug", {
-        **kb_common,
+    kb_signing = {
         "CODE_SIGN_STYLE": "Manual",
         "CODE_SIGN_IDENTITY": "2AF5653B879560281EC341FA62A7653FD029BB7D",
         "PROVISIONING_PROFILE_SPECIFIER": "VoiceInput iOS Keyboard Dev",
-    })
-    emit_cfg(kb_release, "Release", kb_common)
+    }
+    emit_cfg(kb_debug, "Debug", {**kb_common, **kb_signing})
+    emit_cfg(kb_release, "Release", {**kb_common, **kb_signing})
 
     la_common = {
         "APPLICATION_EXTENSION_API_ONLY": "YES",
@@ -545,13 +547,13 @@ def generate() -> None:
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SKIP_INSTALL": "YES",
     }
-    emit_cfg(la_debug, "Debug", {
-        **la_common,
+    la_signing = {
         "CODE_SIGN_STYLE": "Manual",
         "CODE_SIGN_IDENTITY": "2AF5653B879560281EC341FA62A7653FD029BB7D",
         "PROVISIONING_PROFILE_SPECIFIER": "VoiceInput iOS LiveActivity Dev",
-    })
-    emit_cfg(la_release, "Release", la_common)
+    }
+    emit_cfg(la_debug, "Debug", {**la_common, **la_signing})
+    emit_cfg(la_release, "Release", {**la_common, **la_signing})
     lines.append("/* End XCBuildConfiguration section */")
 
     # XCConfigurationList
