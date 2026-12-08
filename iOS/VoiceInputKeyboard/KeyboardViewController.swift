@@ -20,6 +20,8 @@ final class KeyboardViewController: UIInputViewController {
     private let inlineEditor = InlineUtteranceEditor()
     private var deleteRepeatTimer: Timer?
     private var freshnessTimer: Timer?
+    private var resultSyncTimer: Timer?
+    private var isViewVisible = false
     private var isJumpingToHost = false
 
     override func viewDidLoad() {
@@ -34,15 +36,16 @@ final class KeyboardViewController: UIInputViewController {
         }
         setupSubviewHierarchy()
         wireDelegates()
-        subscribeNotifications()
-        refreshStatusUI()
         logKeyboard("keyboard viewDidLoad hasFullAccess=\(hasFullAccess)")
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        consumePendingResultIfNeeded()
+        isViewVisible = true
+        isJumpingToHost = false
+        subscribeNotifications()
         refreshStatusUI()
+        consumePendingResultIfNeeded()
         syncKeyboardTypeLayout()
         voiceBarView.setShowsGlobe(needsInputModeSwitchKey)
         if !hasFullAccess {
@@ -52,19 +55,41 @@ final class KeyboardViewController: UIInputViewController {
         activateHeightConstraintIfNeeded()
         applyMode(mode, animated: false)
         startFreshnessTimer()
-        isJumpingToHost = false
         if hasFullAccess, VoiceIPCStore.shared.readStatus().isSessionFresh() {
             sendCommand(.keyboardAppeared)
         }
+        logKeyboard("keyboard viewWillAppear hasFullAccess=\(hasFullAccess)")
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        isViewVisible = true
+        subscribeNotifications()
+        refreshStatusUI()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isViewVisible = false
+        // Critical: detach Darwin observers immediately so a hidden/cached UIInputViewController
+        // instance can never steal IPC results from the next visible keyboard instance.
+        notificationBridge.stopAll()
         stopFreshnessTimer()
+        stopResultSyncTimer()
+        stopContinuousDelete()
         inlineEditor.commitActive()
         if hasFullAccess, !isJumpingToHost, VoiceIPCStore.shared.readStatus().isSessionFresh() {
             sendCommand(.keyboardDismissed)
         }
+        logKeyboard("keyboard viewWillDisappear jumping=\(isJumpingToHost)")
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        isViewVisible = false
+        notificationBridge.stopAll()
+        stopFreshnessTimer()
+        stopResultSyncTimer()
     }
 
     override func updateViewConstraints() {
@@ -151,11 +176,13 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func refreshStatusUI() {
+        guard isViewVisible else { return }
         let status = VoiceIPCStore.shared.readStatus()
         voiceBarView.apply(status: status)
-        if !status.state.isBusy, inlineEditor.activeUtterance != nil {
-            consumePendingResultIfNeeded()
-        }
+        updateResultSyncTimer(for: status)
+        // Always drain pending results when visible — even if a Darwin notification was dropped
+        // or coalesced by iOS while the keyboard extension resumed.
+        consumePendingResultIfNeeded()
         updateRestoreButtonVisibility()
     }
 
@@ -165,6 +192,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func consumePendingResultIfNeeded() {
+        guard isViewVisible, hasFullAccess else { return }
         let pending = VoiceIPCStore.shared.consumePendingResults()
         guard !pending.isEmpty else { return }
 
@@ -331,7 +359,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startFreshnessTimer() {
         stopFreshnessTimer()
-        freshnessTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+        freshnessTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             self?.refreshStatusUI()
         }
     }
@@ -341,9 +369,28 @@ final class KeyboardViewController: UIInputViewController {
         freshnessTimer = nil
     }
 
+    private func updateResultSyncTimer(for status: VoiceIPCStatusSnapshot) {
+        let shouldPoll = isViewVisible && hasFullAccess && status.isSessionFresh() && status.state.isBusy
+        if shouldPoll {
+            guard resultSyncTimer == nil else { return }
+            resultSyncTimer = Timer.scheduledTimer(withTimeInterval: 0.30, repeats: true) { [weak self] _ in
+                self?.consumePendingResultIfNeeded()
+            }
+        } else {
+            stopResultSyncTimer()
+        }
+    }
+
+    private func stopResultSyncTimer() {
+        resultSyncTimer?.invalidate()
+        resultSyncTimer = nil
+    }
+
     deinit {
+        notificationBridge.stopAll()
         stopContinuousDelete()
         stopFreshnessTimer()
+        stopResultSyncTimer()
     }
 }
 

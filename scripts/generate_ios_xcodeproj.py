@@ -42,7 +42,10 @@ def collect_swift(subdir: str) -> list[str]:
 
 def generate() -> None:
     shared_ipc_all = collect_swift("SharedIPC")
-    shared_ipc_keyboard = [p for p in shared_ipc_all if p.endswith("VoiceInputIPC.swift")]
+    shared_ipc_keyboard = [
+        p for p in shared_ipc_all
+        if p.endswith("VoiceInputIPC.swift") or p.endswith("YiJieTheme.swift")
+    ]
     shared_inline_editor = ["../Sources/VoiceInputShared/InlineUtteranceEditor.swift"]
     app_sources = collect_swift("VoiceInputApp")
     kb_sources = collect_swift("VoiceInputKeyboard")
@@ -73,6 +76,13 @@ def generate() -> None:
     ]:
         if (IOS_DIR / ent).exists():
             add_file(ent, "text.plist.entitlements")
+
+    app_asset_catalogs: list[tuple[str, str, str]] = []
+    app_assets_rel = "VoiceInputApp/Assets.xcassets"
+    if (IOS_DIR / app_assets_rel).exists():
+        assets_fid = add_file(app_assets_rel, "folder.assetcatalog")
+        assets_bfid = make_id(f"bf:App:Resources:{app_assets_rel}")
+        app_asset_catalogs.append((assets_bfid, assets_fid, "Assets.xcassets"))
 
     # Product file references
     app_prod_id = make_id("product:VoiceInputiOS.app")
@@ -174,6 +184,8 @@ def generate() -> None:
     lines.append("\n/* Begin PBXBuildFile section */")
     for bfid, fid, name in app_bfs + kb_bfs + la_bfs:
         lines.append(f"\t\t{bfid} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid} /* {name} */; }};")
+    for bfid, fid, name in app_asset_catalogs:
+        lines.append(f"\t\t{bfid} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {fid} /* {name} */; }};")
     lines.append(f"\t\t{bf_prod_shared_id} /* VoiceInputShared in Frameworks */ = {{isa = PBXBuildFile; productRef = {prod_shared_id} /* VoiceInputShared */; }};")
     lines.append(f"\t\t{bf_prod_llm_id} /* LocalLLMKit in Frameworks */ = {{isa = PBXBuildFile; productRef = {prod_llm_id} /* LocalLLMKit */; }};")
     lines.append(f"\t\t{bf_embed_kb} /* VoiceInputKeyboard.appex in Embed Foundation Extensions */ = {{isa = PBXBuildFile; fileRef = {kb_prod_id} /* VoiceInputKeyboard.appex */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};")
@@ -386,11 +398,17 @@ def generate() -> None:
 
     # PBXResourcesBuildPhase
     lines.append("\n/* Begin PBXResourcesBuildPhase section */")
-    for phase_id in [app_resources_phase, kb_resources_phase, la_resources_phase]:
+    for phase_id, res_bfs in [
+        (app_resources_phase, app_asset_catalogs),
+        (kb_resources_phase, []),
+        (la_resources_phase, []),
+    ]:
         lines.append(f"\t\t{phase_id} /* Resources */ = {{")
         lines.append("\t\t\tisa = PBXResourcesBuildPhase;")
         lines.append("\t\t\tbuildActionMask = 2147483647;")
         lines.append("\t\t\tfiles = (")
+        for bfid, _, name in res_bfs:
+            lines.append(f"\t\t\t\t{bfid} /* {name} in Resources */,")
         lines.append("\t\t\t);")
         lines.append("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         lines.append("\t\t};")
@@ -482,6 +500,7 @@ def generate() -> None:
     })
 
     app_common = {
+        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "CODE_SIGN_ENTITLEMENTS": "VoiceInputApp/VoiceInputApp.entitlements",
         "GENERATE_INFOPLIST_FILE": "NO",
         "INFOPLIST_FILE": "VoiceInputApp/Info.plist",

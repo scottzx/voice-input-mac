@@ -15,15 +15,19 @@
 		12409ACD8F23051012E91AF3 /* VoiceInputApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F39D4968E65AC92F6649E575 /* VoiceInputApp.swift */; };
 		DA6253E3DF33729E26AF7786 /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
 		9C4B309EBBFD6DF688DA7548 /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */; };
+		0044B90E6309D7609307E492 /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
 		64E578C0CA9106D6BAFFB7B0 /* CompactKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B6C99345455BD7677339C5 /* CompactKeyboardView.swift */; };
 		F7E3AD9F91D2217BBD858131 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F8A39F5B6759C8CDDEA691 /* KeyboardViewController.swift */; };
 		775679D705A34FB70DEF0F8F /* VoiceBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC9FAD572B2B2EE7F81787BD /* VoiceBarView.swift */; };
 		0EFF48475A5C8D84F71284CD /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
+		AAB9B5BF5C33A394A4275E4C /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
 		F284ADBF51F6FF3C67688C2F /* InlineUtteranceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */; };
 		2DC39115BD06EEF285172306 /* VoiceInputLiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7845F62367E16080AFF340 /* VoiceInputLiveActivityBundle.swift */; };
 		60F5FAC53904E8F1766946E5 /* VoiceInputLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6BB00082D8481341D9E530D /* VoiceInputLiveActivityWidget.swift */; };
 		E015319E4B465A4DA86AFF6F /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
 		903EA82DBF55EC6074B97A0E /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */; };
+		E18402CD0CABA3DC0F48F2AC /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
+		0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA51334A50A302E676D950F1 /* Assets.xcassets */; };
 		E03DEFC394804DCD230D9778 /* VoiceInputShared in Frameworks */ = {isa = PBXBuildFile; productRef = 71C23A1104B5B97F414B6B35 /* VoiceInputShared */; };
 		19C4174B262F249A784B9E50 /* LocalLLMKit in Frameworks */ = {isa = PBXBuildFile; productRef = 836564ACBDD1935F3AA4C399 /* LocalLLMKit */; };
 		5F926E7FD4E423A94A026B22 /* VoiceInputKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A39E88D1AC3BAC1F80410164 /* VoiceInputKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -66,6 +70,8 @@
 		363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InlineUtteranceEditor.swift; path = ../Sources/VoiceInputShared/InlineUtteranceEditor.swift; sourceTree = "<group>"; };
 		3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceInputIPC.swift; path = SharedIPC/VoiceInputIPC.swift; sourceTree = "<group>"; };
 		78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = SharedIPC/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YiJieTheme.swift; path = SharedIPC/YiJieTheme.swift; sourceTree = "<group>"; };
+		DA51334A50A302E676D950F1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = VoiceInputApp/Assets.xcassets; sourceTree = "<group>"; };
 		5D71AA10EAE09115DC8C20F4 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ContentView.swift; path = VoiceInputApp/ContentView.swift; sourceTree = "<group>"; };
 		DF8175C7B22953B22A21D3AE /* IOSAudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAudioCapture.swift; path = VoiceInputApp/IOSAudioCapture.swift; sourceTree = "<group>"; };
 		802C81EFC2B6F0C2E615ACEF /* IOSModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSModelManager.swift; path = VoiceInputApp/IOSModelManager.swift; sourceTree = "<group>"; };
@@ -131,6 +137,7 @@
 			children = (
 				3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */,
 				78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */,
+				E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */,
 			);
 			name = SharedIPC;
 			sourceTree = "<group>";
@@ -138,6 +145,7 @@
 		53DDE6DB599C54E219F45A40 /* VoiceInputApp */ = {
 			isa = PBXGroup;
 			children = (
+				DA51334A50A302E676D950F1 /* Assets.xcassets */,
 				5D71AA10EAE09115DC8C20F4 /* ContentView.swift */,
 				DF8175C7B22953B22A21D3AE /* IOSAudioCapture.swift */,
 				802C81EFC2B6F0C2E615ACEF /* IOSModelManager.swift */,
@@ -283,6 +291,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -315,6 +324,7 @@
 				12409ACD8F23051012E91AF3 /* VoiceInputApp.swift in Sources */,
 				DA6253E3DF33729E26AF7786 /* VoiceInputIPC.swift in Sources */,
 				9C4B309EBBFD6DF688DA7548 /* VoiceLiveActivityAttributes.swift in Sources */,
+				0044B90E6309D7609307E492 /* YiJieTheme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -326,6 +336,7 @@
 				F7E3AD9F91D2217BBD858131 /* KeyboardViewController.swift in Sources */,
 				775679D705A34FB70DEF0F8F /* VoiceBarView.swift in Sources */,
 				0EFF48475A5C8D84F71284CD /* VoiceInputIPC.swift in Sources */,
+				AAB9B5BF5C33A394A4275E4C /* YiJieTheme.swift in Sources */,
 				F284ADBF51F6FF3C67688C2F /* InlineUtteranceEditor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -338,6 +349,7 @@
 				60F5FAC53904E8F1766946E5 /* VoiceInputLiveActivityWidget.swift in Sources */,
 				E015319E4B465A4DA86AFF6F /* VoiceInputIPC.swift in Sources */,
 				903EA82DBF55EC6074B97A0E /* VoiceLiveActivityAttributes.swift in Sources */,
+				E18402CD0CABA3DC0F48F2AC /* YiJieTheme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -411,6 +423,7 @@
 		6D9F3520D6BAC4D1CCD53057 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = VoiceInputApp/VoiceInputApp.entitlements;
 				CODE_SIGN_IDENTITY = 2AF5653B879560281EC341FA62A7653FD029BB7D;
 				CODE_SIGN_STYLE = Manual;
@@ -430,6 +443,7 @@
 		E01DE57E7553C095649793A0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = VoiceInputApp/VoiceInputApp.entitlements;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = VoiceInputApp/Info.plist;

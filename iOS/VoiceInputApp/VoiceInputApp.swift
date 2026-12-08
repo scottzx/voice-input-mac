@@ -1,9 +1,40 @@
 import SwiftUI
+import UIKit
 
 @main
 struct VoiceInputApp: App {
     @StateObject private var controller = IOSVoiceController()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithDefaultBackground()
+        navAppearance.backgroundColor = YiJieTheme.canvasUI
+        navAppearance.shadowColor = YiJieTheme.hairlineUI
+        navAppearance.largeTitleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
+        navAppearance.titleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
+
+        let navScrollEdge = UINavigationBarAppearance()
+        navScrollEdge.configureWithTransparentBackground()
+        navScrollEdge.largeTitleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
+        navScrollEdge.titleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
+
+        UINavigationBar.appearance().standardAppearance = navAppearance
+        UINavigationBar.appearance().scrollEdgeAppearance = navScrollEdge
+        UINavigationBar.appearance().tintColor = YiJieTheme.accentUI
+
+        let tabAppearance = UITabBarAppearance()
+        tabAppearance.configureWithOpaqueBackground()
+        tabAppearance.backgroundColor = YiJieTheme.surfaceUI
+        tabAppearance.shadowColor = YiJieTheme.hairlineUI
+        tabAppearance.stackedLayoutAppearance.selected.iconColor = YiJieTheme.accentUI
+        tabAppearance.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: YiJieTheme.accentUI]
+        tabAppearance.stackedLayoutAppearance.normal.iconColor = YiJieTheme.textMutedUI
+        tabAppearance.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: YiJieTheme.textMutedUI]
+
+        UITabBar.appearance().standardAppearance = tabAppearance
+        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
+    }
 
     var body: some Scene {
         WindowGroup {

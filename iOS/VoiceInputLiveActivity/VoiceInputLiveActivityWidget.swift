@@ -7,6 +7,8 @@ struct VoiceInputLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: VoiceLiveActivityAttributes.self) { context in
             VoiceLiveActivityLockView(context: context)
+                .activityBackgroundTint(YiJieTheme.emeraldDeep)
+                .activitySystemActionForegroundColor(YiJieTheme.goldLight)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -18,7 +20,8 @@ struct VoiceInputLiveActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(context.state.statusText)
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(YiJieTheme.onDarkPrimary)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                 }
@@ -27,13 +30,16 @@ struct VoiceInputLiveActivityWidget: Widget {
                         if context.state.polishEnabled {
                             Text("润色")
                                 .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
+                                .foregroundStyle(YiJieTheme.goldLight)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
-                                .background(.ultraThinMaterial, in: Capsule())
+                                .background(YiJieTheme.emerald, in: Capsule())
+                                .overlay(Capsule().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 0.75))
                         }
                         Spacer()
                         Link("停止", destination: URL(string: "voiceinput://stop")!)
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(YiJieTheme.goldLight)
                     }
                 }
             } compactLeading: {
@@ -45,13 +51,14 @@ struct VoiceInputLiveActivityWidget: Widget {
                 } else {
                     Text(compactBadge(for: context.state.state))
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(YiJieTheme.onDarkBody)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
             } minimal: {
                 VoiceLiveActivityIcon(state: context.state.state, large: false)
             }
+            .keylineTint(YiJieTheme.goldLight)
         }
     }
 
@@ -78,17 +85,23 @@ private struct VoiceLiveActivityLockView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(context.attributes.sessionTitle)
                     .font(.headline)
+                    .foregroundStyle(YiJieTheme.onDarkPrimary)
                 Text(context.state.statusText)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(YiJieTheme.onDarkBody)
                 VoiceLiveActivityLevelBar(level: context.state.audioLevel)
-                    .frame(height: 8)
+                    .frame(height: 10)
             }
             Spacer(minLength: 8)
             Link("停止", destination: URL(string: "voiceinput://stop")!)
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(YiJieTheme.goldLight)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .overlay(Capsule().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1))
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }
 
@@ -123,11 +136,13 @@ private struct VoiceLiveActivityIcon: View {
     private var tint: Color {
         switch state {
         case .listening, .capturing:
-            return Color(red: 0.96, green: 0.34, blue: 0.30)
+            return YiJieTheme.recordingOnDark
         case .ready, .transcribing, .polishing:
-            return .primary
+            return YiJieTheme.goldLight
+        case .error:
+            return YiJieTheme.destructive
         default:
-            return .secondary
+            return YiJieTheme.onDarkMuted
         }
     }
 }
@@ -145,7 +160,7 @@ private struct VoiceLiveActivityLevelBar: View {
                 let active = normalized >= thresholds[index]
                 let h = active ? max(5, 4 + CGFloat(normalized * weights[index]) * 10) : 4
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(active ? Color.white : Color.secondary.opacity(0.35))
+                    .fill(active ? YiJieTheme.goldLight : YiJieTheme.goldLight.opacity(0.28))
                     .frame(width: 2.5, height: h)
             }
         }

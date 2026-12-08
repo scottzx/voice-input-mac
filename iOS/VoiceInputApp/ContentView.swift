@@ -47,15 +47,17 @@ struct ContentView: View {
             }
             .tag(AppTab.settings)
         }
-        .tint(.primary)
+        .tint(YiJieTheme.accent)
         .overlay(alignment: .top) {
             if let toast = copiedToastText {
                 Text(toast)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(YiJieTheme.onDarkPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.black.opacity(0.78), in: Capsule())
+                    .background(YiJieTheme.emeraldDeep, in: Capsule())
+                    .overlay(Capsule().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1))
+                    .shadow(color: YiJieTheme.softShadow, radius: 12, y: 6)
                     .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -86,11 +88,10 @@ struct ContentView: View {
         } message: {
             Text(alertMessage ?? "")
         }
-        .sheet(isPresented: $controller.isWakeSheetPresented) {
-            WakeSessionSheet()
-                .environmentObject(controller)
-                .presentationDetents([.height(340), .medium])
-                .presentationDragIndicator(.visible)
+        .onChange(of: controller.wokenFromKeyboard) { woken in
+            if woken {
+                selectedTab = .voice
+            }
         }
         .sheet(item: $hotwordDraft) { draft in
             AddHotwordSheet(sampleText: draft.sampleText) { wrong, correct in
@@ -99,6 +100,7 @@ struct ContentView: View {
             }
             .presentationDetents([.height(340), .medium])
             .presentationDragIndicator(.visible)
+            .presentationBackground(YiJieTheme.canvas)
         }
     }
 
@@ -134,6 +136,8 @@ private struct VoiceHomeTab: View {
             }
             .navigationTitle("语音输入")
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(YiJieTheme.canvas)
         }
     }
 
@@ -143,11 +147,10 @@ private struct VoiceHomeTab: View {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(Color.primary.opacity(0.07))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: heroIcon)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .fill(YiJieTheme.emerald)
+                            .frame(width: 46, height: 46)
+                            .overlay(Circle().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1))
+                        YiJieSeedMark(size: 30)
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -156,26 +159,47 @@ private struct VoiceHomeTab: View {
                                 .frame(width: 7, height: 7)
                             Text(controller.sessionActive ? "后台语音已开启" : "后台语音未开启")
                                 .font(.headline)
+                                .foregroundStyle(YiJieTheme.onDarkPrimary)
                         }
                         Text(heroSubtitle)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(YiJieTheme.onDarkBody)
                     }
                     Spacer()
+                }
+
+                if controller.wokenFromKeyboard, controller.sessionActive {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption2.weight(.bold))
+                        Text("已唤醒，点左上角即可返回刚才的 App 直接说话")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                    }
+                    .foregroundStyle(YiJieTheme.goldLight)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(YiJieTheme.emerald, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
+                            .strokeBorder(YiJieTheme.goldLineDark, lineWidth: 0.75)
+                    )
                 }
 
                 if let error = controller.errorMessage {
                     Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(YiJieTheme.recordingOnDark)
                 }
 
-                // Unified monochrome capability chips (no rainbow color clash).
                 HStack(spacing: 6) {
-                    StatusPill(label: controller.modelManager.asrStatus.isReady ? "SenseVoice 就绪" : "缺识别模型")
-                    StatusPill(label: llmPillLabel)
+                    StatusPill(
+                        label: controller.modelManager.asrStatus.isReady ? "SenseVoice 就绪" : "缺识别模型",
+                        tone: .onDark
+                    )
+                    StatusPill(label: llmPillLabel, tone: .onDark)
                     if controller.memoryFootprintMB > 0 {
-                        StatusPill(label: "\(controller.memoryFootprintMB) MB")
+                        StatusPill(label: "\(controller.memoryFootprintMB) MB", tone: .onDark)
                     }
                 }
 
@@ -184,11 +208,11 @@ private struct VoiceHomeTab: View {
                         onGoModels()
                     } label: {
                         Label("前往「设置」下载离线模型", systemImage: "arrow.down.circle")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.bold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(InkButtonStyle(prominent: true))
+                    .buttonStyle(YiJieDarkHeroButtonStyle(prominent: true))
                 } else {
                     Button {
                         controller.toggleSession()
@@ -197,14 +221,23 @@ private struct VoiceHomeTab: View {
                             controller.sessionActive ? "停止后台语音会话" : "开启后台语音会话",
                             systemImage: controller.sessionActive ? "stop.fill" : "waveform"
                         )
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.bold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                     }
-                    .buttonStyle(InkButtonStyle(prominent: !controller.sessionActive))
+                    .buttonStyle(YiJieDarkHeroButtonStyle(prominent: !controller.sessionActive))
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: YiJieTheme.Radius.card, style: .continuous)
+                    .fill(YiJieTheme.emeraldDeep)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.card, style: .continuous)
+                            .strokeBorder(YiJieTheme.goldLineDark, lineWidth: 0.75)
+                    )
+            )
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -217,7 +250,7 @@ private struct VoiceHomeTab: View {
                     HStack(spacing: 6) {
                         if controller.isActivelyListening {
                             Circle()
-                                .fill(Color(red: 0.88, green: 0.24, blue: 0.22))
+                                .fill(YiJieTheme.recording)
                                 .frame(width: 7, height: 7)
                         } else {
                             Image(systemName: "mic.fill")
@@ -229,7 +262,7 @@ private struct VoiceHomeTab: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
                 }
-                .buttonStyle(InkButtonStyle(prominent: !controller.isActivelyListening))
+                .buttonStyle(YiJieSurfaceButtonStyle(prominent: !controller.isActivelyListening))
 
                 Spacer()
 
@@ -237,11 +270,13 @@ private struct VoiceHomeTab: View {
                     LevelMeter(level: controller.audioLevel)
                     Text(controller.activeMicRoute)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(YiJieTheme.textMuted)
                         .lineLimit(1)
                 }
             }
             .padding(.vertical, 2)
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
 
             if !controller.trialFinalText.isEmpty || !controller.trialRawText.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -249,95 +284,113 @@ private struct VoiceHomeTab: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("最终输出")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(YiJieTheme.textMuted)
                             Text(controller.trialFinalText)
                                 .font(.body)
+                                .foregroundStyle(YiJieTheme.textPrimary)
                                 .textSelection(.enabled)
                         }
                     }
                     if !controller.trialRawText.isEmpty, controller.trialRawText != controller.trialFinalText {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("识别原文")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(YiJieTheme.goldInk)
                             Text(controller.trialRawText)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(YiJieTheme.textBody)
                                 .textSelection(.enabled)
                         }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(YiJieTheme.goldSoft, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
+                                .strokeBorder(YiJieTheme.goldBorder, lineWidth: 1)
+                        )
                     }
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button {
                             onCopy(controller.trialFinalText.isEmpty ? controller.trialRawText : controller.trialFinalText)
                         } label: {
                             Label("复制", systemImage: "doc.on.doc")
                                 .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(YiJieSecondaryChipStyle())
 
                         Button {
                             onCorrect(controller.trialRawText.isEmpty ? controller.trialFinalText : controller.trialRawText)
                         } label: {
                             Label("纠正错词", systemImage: "wand.and.stars")
                                 .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(YiJieSecondaryChipStyle())
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
             }
         } header: {
             Text("现场试麦")
+                .foregroundStyle(YiJieTheme.textMuted)
         } footer: {
             Text("开启后台语音后，切到微信、备忘录等任意输入框调出「Voice Input」键盘即可边说边出字。")
+                .foregroundStyle(YiJieTheme.textMuted)
         }
     }
 
     private var quickPreferencesSection: some View {
-        Section("快捷调节") {
+        Section {
             Toggle(isOn: $controller.polishEnabled) {
                 Label("本地 Qwen3 自动润色", systemImage: "sparkles")
+                    .foregroundStyle(YiJieTheme.textPrimary)
             }
+            .tint(YiJieTheme.emeraldMid)
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+
             Picker(selection: $controller.vadPreset) {
                 ForEach(VADPausePreset.allCases) { preset in
                     Text(preset.title).tag(preset)
                 }
             } label: {
                 Label("断句停顿节奏", systemImage: "metronome")
+                    .foregroundStyle(YiJieTheme.textPrimary)
             }
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+
             Picker(selection: $controller.backgroundIdleTimeout) {
                 ForEach(BackgroundIdleTimeout.allCases) { timeout in
                     Text(timeout.title).tag(timeout)
                 }
             } label: {
                 Label("静默自动关闭后台", systemImage: "timer")
+                    .foregroundStyle(YiJieTheme.textPrimary)
             }
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+        } header: {
+            Text("快捷调节")
+                .foregroundStyle(YiJieTheme.textMuted)
         }
     }
 
     private var statusDotColor: Color {
         switch controller.state {
         case .listening, .capturing:
-            return Color(red: 0.88, green: 0.24, blue: 0.22)
+            return YiJieTheme.recordingOnDark
         case .ready, .transcribing, .polishing, .preparing:
-            return .primary
+            return Color(red: 0.557, green: 0.788, blue: 0.682) // #8EC9AE low-saturation emerald on dark
         case .error:
-            return Color(red: 0.85, green: 0.48, blue: 0.12)
+            return YiJieTheme.goldLight
         case .inactive:
-            return Color.secondary.opacity(0.45)
-        }
-    }
-
-    private var heroIcon: String {
-        switch controller.state {
-        case .listening, .capturing: return "mic.fill"
-        case .transcribing, .polishing: return "waveform"
-        case .preparing: return "hourglass"
-        case .error: return "exclamationmark.triangle.fill"
-        case .ready: return "checkmark.circle.fill"
-        case .inactive: return "mic.slash"
+            return YiJieTheme.onDarkMuted
         }
     }
 
@@ -376,37 +429,47 @@ private struct ProofreadTab: View {
                         VStack(spacing: 10) {
                             Image(systemName: "text.bubble")
                                 .font(.largeTitle)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(YiJieTheme.textMuted.opacity(0.6))
                             Text("暂无语音记录")
                                 .font(.headline)
+                                .foregroundStyle(YiJieTheme.textPrimary)
                             Text("试麦或在微信/备忘录里使用语音键盘说话后，每句原文与润色结果都会留在这里方便校对和添加纠偏热词。")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(YiJieTheme.textMuted)
                                 .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
+                        .listRowBackground(YiJieTheme.surface)
                     }
                 } else {
-                    Section("最近记录（点击可校对与纠偏）") {
+                    Section {
                         ForEach(controller.history) { item in
                             ProofreadHistoryCard(
                                 item: item,
                                 onCopy: { onCopy(item.finalText) },
                                 onCorrect: { onCorrect(item.rawASR) }
                             )
+                            .listRowBackground(YiJieTheme.surface)
+                            .listRowSeparatorTint(YiJieTheme.hairline)
                         }
+                    } header: {
+                        Text("最近记录（点击可校对与纠偏）")
+                            .foregroundStyle(YiJieTheme.textMuted)
                     }
                 }
             }
             .navigationTitle("记录与校对")
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(YiJieTheme.canvas)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !controller.history.isEmpty {
                         Button("清空", role: .destructive) {
                             controller.clearHistory()
                         }
+                        .foregroundStyle(YiJieTheme.destructive)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -424,12 +487,13 @@ private struct ProofreadTab: View {
         Section {
             HStack(spacing: 0) {
                 MetricTile(value: "\(controller.history.count)", label: "最近记录")
-                Divider().frame(height: 28)
+                Rectangle().fill(YiJieTheme.hairline).frame(width: 1, height: 28)
                 MetricTile(value: "\(polishedCount)", label: "Qwen3 润色")
-                Divider().frame(height: 28)
+                Rectangle().fill(YiJieTheme.hairline).frame(width: 1, height: 28)
                 MetricTile(value: "\(controller.hotwordRuleCount)", label: "热词规则")
             }
             .padding(.vertical, 4)
+            .listRowBackground(YiJieTheme.surface)
         }
     }
 }
@@ -444,44 +508,54 @@ private struct ProofreadHistoryCard: View {
             HStack {
                 Text(item.createdAt, style: .time)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(YiJieTheme.textMuted)
                 Spacer()
-                StatusPill(label: item.usedLLM ? "Qwen3 已润色" : "原文直出")
+                StatusPill(
+                    label: item.usedLLM ? "Qwen3 已润色" : "原文直出",
+                    tone: item.usedLLM ? .emerald : .neutral
+                )
             }
 
             Text(item.finalText)
                 .font(.body)
+                .foregroundStyle(YiJieTheme.textPrimary)
                 .textSelection(.enabled)
 
             if item.rawASR != item.finalText {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("识别原文")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(YiJieTheme.goldInk)
                     Text(item.rawASR)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(YiJieTheme.textBody)
                         .textSelection(.enabled)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(YiJieTheme.goldSoft, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
+                        .strokeBorder(YiJieTheme.goldBorder, lineWidth: 1)
+                )
             }
 
             HStack(spacing: 10) {
                 Button(action: onCopy) {
                     Label("复制", systemImage: "doc.on.doc")
                         .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(YiJieSecondaryChipStyle())
 
                 Button(action: onCorrect) {
                     Label("纠正错词", systemImage: "wand.and.stars")
                         .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(YiJieSecondaryChipStyle())
             }
         }
         .padding(.vertical, 4)
@@ -511,33 +585,51 @@ private struct SettingsTab: View {
             }
             .navigationTitle("设置与模型")
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(YiJieTheme.canvas)
         }
     }
 
     private var hotwordsSection: some View {
         Section {
             TextEditor(text: $controller.hotwordsText)
+                .scrollContentBackground(.hidden)
+                .padding(6)
                 .frame(minHeight: 110)
                 .font(.callout.monospaced())
+                .foregroundStyle(YiJieTheme.textPrimary)
+                .background(YiJieTheme.canvas, in: RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.control, style: .continuous)
+                        .strokeBorder(YiJieTheme.borderStrong, lineWidth: 1)
+                )
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
+
             HStack {
                 Text("已生效 \(controller.hotwordRuleCount) 条规则")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(YiJieTheme.textMuted)
                 Spacer()
                 Button("补全推荐词") {
                     controller.restoreRecommendedHotwords()
                 }
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(YiJieTheme.accent)
             }
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
         } header: {
             Text("热词与纠偏词典")
+                .foregroundStyle(YiJieTheme.textMuted)
         } footer: {
             Text("每行一条「错词 => 正确词」，识别与流式出字时实时生效（如：m克 => Mac、灵动导 => 灵动岛）。")
+                .foregroundStyle(YiJieTheme.textMuted)
         }
     }
 
     private var keyboardSection: some View {
-        Section("系统键盘启用") {
+        Section {
             DisclosureGroup("查看 3 步启用指引", isExpanded: $showKeyboardGuide) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("1. 打开系统「设置 › 通用 › 键盘 › 键盘 › 添加新键盘」")
@@ -545,53 +637,70 @@ private struct SettingsTab: View {
                     Text("3. 点进「Voice Input」开启「允许完全访问」（用于跨进程共享语音结果与唤醒）")
                 }
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(YiJieTheme.textBody)
                 .padding(.vertical, 4)
             }
+            .foregroundStyle(YiJieTheme.textPrimary)
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
             } label: {
                 Label("前往系统设置", systemImage: "gear")
+                    .foregroundStyle(YiJieTheme.accent)
             }
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+        } header: {
+            Text("系统键盘启用")
+                .foregroundStyle(YiJieTheme.textMuted)
         }
     }
 
     private var diagnosticsSection: some View {
-        Section("性能与运行日志") {
+        Section {
             DisclosureGroup("查看内存、麦克风与运行日志", isExpanded: $showDiagnostics) {
                 LabeledContent("当前麦克风") {
                     Text(controller.activeMicRoute)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(YiJieTheme.textMuted)
                 }
                 LabeledContent("内存占用 / 剩余额度") {
                     Text("\(controller.memoryFootprintMB) MB / 剩 \(controller.availableMemoryMB) MB")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(controller.availableMemoryMB < 350 ? .orange : .secondary)
+                        .foregroundStyle(controller.availableMemoryMB < 350 ? YiJieTheme.warning : YiJieTheme.textMuted)
                 }
                 LabeledContent("Qwen3 润色引擎") {
                     Text(controller.llmLoaded ? "已常驻内存" : "未加载")
                         .font(.caption)
-                        .foregroundStyle(controller.llmLoaded ? .green : .secondary)
+                        .foregroundStyle(controller.llmLoaded ? YiJieTheme.success : YiJieTheme.textMuted)
                 }
                 Button("刷新内存状态") {
                     controller.refreshMemoryStats()
                 }
-                .font(.caption)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(YiJieTheme.accent)
                 if !controller.runtimeLogs.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(controller.runtimeLogs.prefix(20).enumerated()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(YiJieTheme.textMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .padding(.vertical, 4)
                 }
             }
+            .foregroundStyle(YiJieTheme.textPrimary)
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+        } header: {
+            Text("性能与运行日志")
+                .foregroundStyle(YiJieTheme.textMuted)
         }
     }
 }
@@ -606,11 +715,17 @@ private struct ModelsSectionView: View {
     var body: some View {
         Section {
             modelRow(kind: .asr, status: modelManager.asrStatus)
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
+
             if modelManager.isDownloading {
                 ProgressView(value: modelManager.downloadProgress)
+                    .tint(YiJieTheme.accent)
+                    .listRowBackground(YiJieTheme.surface)
                 Text(modelManager.downloadStatusLine)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(YiJieTheme.textMuted)
+                    .listRowBackground(YiJieTheme.surface)
             }
             if !modelManager.asrStatus.isReady {
                 Button("从魔搭极速下载 SenseVoice（241 MB）") {
@@ -619,10 +734,16 @@ private struct ModelsSectionView: View {
                         catch { alertMessage = error.localizedDescription }
                     }
                 }
+                .foregroundStyle(YiJieTheme.accent)
                 .disabled(modelManager.isDownloading)
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
             }
 
             modelRow(kind: .polishLLM, status: modelManager.llmStatus)
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
+
             if !modelManager.llmStatus.isReady {
                 Button("从魔搭极速下载 Qwen3 润色模型（378 MB）") {
                     Task {
@@ -630,7 +751,10 @@ private struct ModelsSectionView: View {
                         catch { alertMessage = error.localizedDescription }
                     }
                 }
+                .foregroundStyle(YiJieTheme.accent)
                 .disabled(modelManager.isDownloading)
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
             }
 
             DisclosureGroup("高级：自定义润色模型源 / 本地导入") {
@@ -643,12 +767,19 @@ private struct ModelsSectionView: View {
                 Button("恢复魔搭默认源") {
                     modelManager.resetLLMToDefaultMirror()
                 }
+                .foregroundStyle(YiJieTheme.accent)
                 Button("从「文件」导入本地 GGUF") { showLLMImporter = true }
+                    .foregroundStyle(YiJieTheme.accent)
             }
+            .foregroundStyle(YiJieTheme.textPrimary)
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
         } header: {
             Text("离线模型库")
+                .foregroundStyle(YiJieTheme.textMuted)
         } footer: {
             Text(modelManager.storageScopeDescription)
+                .foregroundStyle(YiJieTheme.textMuted)
         }
     }
 
@@ -658,45 +789,140 @@ private struct ModelsSectionView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind.displayName)
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(YiJieTheme.textPrimary)
                 Text(status.statusMessage)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(status.isReady ? YiJieTheme.success : YiJieTheme.textMuted)
             }
             Spacer()
             if status.isReady {
                 Button("删除", role: .destructive) {
                     try? modelManager.deleteModel(kind)
                 }
-                .font(.caption)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(YiJieTheme.destructive)
             }
         }
     }
 }
 
+private enum StatusPillTone {
+    case onDark
+    case emerald
+    case neutral
+}
+
 private struct StatusPill: View {
     let label: String
+    var tone: StatusPillTone = .neutral
 
     var body: some View {
         Text(label)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(fgColor)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.06), in: Capsule())
+            .background(bgColor, in: Capsule())
+            .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.75))
+    }
+
+    private var fgColor: Color {
+        switch tone {
+        case .onDark: return YiJieTheme.goldLight
+        case .emerald: return YiJieTheme.success
+        case .neutral: return YiJieTheme.textMuted
+        }
+    }
+
+    private var bgColor: Color {
+        switch tone {
+        case .onDark: return YiJieTheme.emerald
+        case .emerald: return YiJieTheme.emeraldSoft
+        case .neutral: return YiJieTheme.canvasAlt
+        }
+    }
+
+    private var borderColor: Color {
+        switch tone {
+        case .onDark: return YiJieTheme.goldLineDark
+        case .emerald: return YiJieTheme.emeraldLine
+        case .neutral: return YiJieTheme.hairline
+        }
     }
 }
 
-private struct InkButtonStyle: ButtonStyle {
+/// Hero CTA button on the deep emerald card:
+/// - prominent: official 118° champagne gold gradient + deep emerald text
+/// - secondary: transparent + gold hairline border + ivory text
+private struct YiJieDarkHeroButtonStyle: ButtonStyle {
     let prominent: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(prominent ? Color(UIColor.systemBackground) : Color.primary)
-            .background(
-                prominent ? Color.primary : Color.primary.opacity(0.08),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .foregroundStyle(prominent ? YiJieTheme.emeraldDeep : YiJieTheme.onDarkPrimary)
+            .background {
+                if prominent {
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                        .fill(YiJieTheme.goldGradDark)
+                } else {
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                        .fill(YiJieTheme.emerald.opacity(0.45))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                                .strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1)
+                        )
+                }
+            }
+            .opacity(configuration.isPressed ? 0.80 : 1.0)
+    }
+}
+
+/// Surface button for light/dark cards (e.g. trial dictation button & WakeSheet actions).
+private struct YiJieSurfaceButtonStyle: ButtonStyle {
+    let prominent: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(prominentForeground)
+            .background {
+                if prominent {
+                    if colorScheme == .dark {
+                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                            .fill(YiJieTheme.goldGradDark)
+                    } else {
+                        RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                            .fill(YiJieTheme.emeraldDeep)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                        .fill(YiJieTheme.surface)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: YiJieTheme.Radius.button, style: .continuous)
+                                .strokeBorder(YiJieTheme.borderStrong, lineWidth: 1)
+                        )
+                }
+            }
+            .opacity(configuration.isPressed ? 0.80 : 1.0)
+    }
+
+    private var prominentForeground: Color {
+        if !prominent { return YiJieTheme.textPrimary }
+        return colorScheme == .dark ? YiJieTheme.emeraldDeep : YiJieTheme.onDarkPrimary
+    }
+}
+
+/// Secondary compact action chip (Copy / Correct) with YiJie surface + borderStrong.
+private struct YiJieSecondaryChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(YiJieTheme.textPrimary)
+            .background(YiJieTheme.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(YiJieTheme.borderStrong, lineWidth: 1)
             )
-            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
     }
 }
 
@@ -708,9 +934,10 @@ private struct MetricTile: View {
         VStack(spacing: 2) {
             Text(value)
                 .font(.title3.weight(.bold).monospacedDigit())
+                .foregroundStyle(YiJieTheme.textPrimary)
             Text(label)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(YiJieTheme.textMuted)
         }
         .frame(maxWidth: .infinity)
     }
@@ -722,9 +949,9 @@ private struct LevelMeter: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.10))
+                Capsule().fill(YiJieTheme.emeraldSoft)
                 Capsule()
-                    .fill(Color.primary.opacity(0.82))
+                    .fill(YiJieTheme.accent)
                     .frame(width: geo.size.width * CGFloat(min(1, max(0, level))))
             }
         }
@@ -749,175 +976,53 @@ private struct AddHotwordSheet: View {
         NavigationStack {
             Form {
                 if !sampleText.isEmpty {
-                    Section("参考识别原文（可长按复制错词）") {
+                    Section {
                         Text(sampleText)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(YiJieTheme.textBody)
                             .textSelection(.enabled)
+                            .listRowBackground(YiJieTheme.goldSoft)
+                    } header: {
+                        Text("参考识别原文（可长按复制错词）")
+                            .foregroundStyle(YiJieTheme.textMuted)
                     }
                 }
-                Section("新增热词纠偏规则") {
+                Section {
                     TextField("听错的词（例如：m克、灵动导）", text: $wrongText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .listRowBackground(YiJieTheme.surface)
                     TextField("正确写法（例如：Mac、灵动岛）", text: $correctText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .listRowBackground(YiJieTheme.surface)
+                } header: {
+                    Text("新增热词纠偏规则")
+                        .foregroundStyle(YiJieTheme.textMuted)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(YiJieTheme.canvas)
             .navigationTitle("纠正错词")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        .foregroundStyle(YiJieTheme.textMuted)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         onSave(wrongText, correctText)
                         dismiss()
                     }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(YiJieTheme.accent)
                     .disabled(
                         wrongText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || correctText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
                 }
             }
-        }
-    }
-}
-
-private struct WakeSessionSheet: View {
-    @EnvironmentObject private var controller: IOSVoiceController
-
-    var body: some View {
-        VStack(spacing: 18) {
-            if controller.sessionActive {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.up.left")
-                        .font(.caption.weight(.bold))
-                    Text("轻点屏幕左上角即可一键返回刚才的 App")
-                        .font(.footnote.weight(.medium))
-                    Spacer()
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
-            Spacer(minLength: 4)
-
-            statusBadge
-
-            VStack(spacing: 6) {
-                Text(headline)
-                    .font(.title3.weight(.bold))
-                    .multilineTextAlignment(.center)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            if controller.sessionActive {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(controller.isActivelyListening
-                            ? Color(red: 0.88, green: 0.24, blue: 0.22)
-                            : Color.primary.opacity(0.6))
-                        .frame(width: 7, height: 7)
-                    LevelMeter(level: controller.audioLevel)
-                    Text(controller.llmLoaded ? "双模型已就绪" : "润色预热中…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 12) {
-                if controller.state == .error {
-                    Button("重试唤醒") {
-                        Task { await controller.activateSession(beginListening: true) }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .buttonStyle(InkButtonStyle(prominent: true))
-                }
-                Button(controller.sessionActive ? "停留在主页面" : "关闭") {
-                    controller.isWakeSheetPresented = false
-                }
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .buttonStyle(InkButtonStyle(prominent: false))
-                if controller.sessionActive {
-                    Button("停止后台") {
-                        controller.stopSession()
-                        controller.isWakeSheetPresented = false
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                }
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-    }
-
-    @ViewBuilder
-    private var statusBadge: some View {
-        switch controller.state {
-        case .preparing:
-            ProgressView()
-                .controlSize(.regular)
-                .frame(width: 52, height: 52)
-                .background(Color.primary.opacity(0.06), in: Circle())
-        case .error:
-            Image(systemName: "exclamationmark.triangle")
-                .font(.title2.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(width: 52, height: 52)
-                .background(Color.primary.opacity(0.06), in: Circle())
-        default:
-            Image(systemName: controller.sessionActive ? "checkmark" : "bolt")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(controller.sessionActive ? Color(UIColor.systemBackground) : Color.primary)
-                .frame(width: 52, height: 52)
-                .background(
-                    controller.sessionActive ? Color.primary : Color.primary.opacity(0.08),
-                    in: Circle()
-                )
-        }
-    }
-
-    private var headline: String {
-        switch controller.state {
-        case .preparing:
-            return "正在唤醒离线语音引擎…"
-        case .error:
-            return "唤醒未能完成"
-        default:
-            return controller.sessionActive ? "后台语音已开启，可以直接说话" : "准备开启后台语音"
-        }
-    }
-
-    private var subtitle: String {
-        switch controller.state {
-        case .preparing:
-            return "正在后台加载 SenseVoice 并启动麦克风，约需 1 秒"
-        case .error:
-            return controller.errorMessage ?? "请检查麦克风权限或确认离线模型已下载"
-        default:
-            if controller.sessionActive {
-                return "已自动进入聆听状态，切回刚才的 App 即可直接说话输入"
-            }
-            return "保持后台语音会话开启后，即可在任意 App 中使用语音键盘"
         }
     }
 }

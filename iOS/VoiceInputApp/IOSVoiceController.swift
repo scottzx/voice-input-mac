@@ -143,7 +143,7 @@ final class IOSVoiceController: ObservableObject {
     @Published private(set) var availableMemoryMB: Int = 0
     @Published private(set) var llmLoaded: Bool = false
     @Published private(set) var runtimeLogs: [String] = []
-    @Published var isWakeSheetPresented: Bool = false
+    @Published private(set) var wokenFromKeyboard: Bool = false
 
     let modelManager = IOSModelManager()
 
@@ -266,8 +266,7 @@ final class IOSVoiceController: ObservableObject {
             consumePendingWakeIfNeeded()
         } else if phase == .background {
             isAppInForeground = false
-            // Dismiss the wake overlay automatically once the user switches back to their target app.
-            isWakeSheetPresented = false
+            wokenFromKeyboard = false
         }
     }
 
@@ -283,11 +282,11 @@ final class IOSVoiceController: ObservableObject {
                         && ($0.value == "1" || $0.value?.lowercased() == "true")
                 }) ?? false
             log("收到键盘唤醒跳转：activate(listen=\(listen))")
-            isWakeSheetPresented = true
+            wokenFromKeyboard = true
             Task { await activateSession(beginListening: listen) }
         case "stop":
             log("收到 URL 指令：stop")
-            isWakeSheetPresented = false
+            wokenFromKeyboard = false
             stopSession()
         default:
             break
@@ -297,7 +296,7 @@ final class IOSVoiceController: ObservableObject {
     private func consumePendingWakeIfNeeded() {
         guard !sessionActive, !isActivating, ipcStore.consumePendingWakeRequest() else { return }
         log("检测到键盘唤醒标记，自动开启后台语音")
-        isWakeSheetPresented = true
+        wokenFromKeyboard = true
         Task { await activateSession(beginListening: true) }
     }
 
@@ -397,6 +396,7 @@ final class IOSVoiceController: ObservableObject {
         activeMicRoute = "已停止"
         liveActivity.endImmediately()
         sessionActive = false
+        wokenFromKeyboard = false
         setState(.inactive, status: VoiceSessionState.inactive.shortLabel)
         refreshMemoryStats()
         log("语音会话已停止（内存 \(memoryFootprintMB)MB / 剩 \(availableMemoryMB)MB）")
@@ -511,6 +511,7 @@ final class IOSVoiceController: ObservableObject {
         case .keyboardAppeared:
             guard sessionActive else { return }
             audioCapture.noteExternalActivity()
+            publishStatus(force: true)
         case .keyboardDismissed:
             guard sessionActive,
                   !isAppInForeground,
@@ -606,14 +607,16 @@ final class IOSVoiceController: ObservableObject {
         case .final: ipcStage = .final
         }
 
-        let ipcResult = VoiceIPCResult(
-            utteranceId: update.utteranceId,
-            stage: ipcStage,
-            rawASR: update.rawASR,
-            finalText: update.text,
-            usedLLM: update.usedLLM
-        )
-        ipcStore.writeResult(ipcResult, notify: true)
+        if !trialDictationActive {
+            let ipcResult = VoiceIPCResult(
+                utteranceId: update.utteranceId,
+                stage: ipcStage,
+                rawASR: update.rawASR,
+                finalText: update.text,
+                usedLLM: update.usedLLM
+            )
+            ipcStore.writeResult(ipcResult, notify: true)
+        }
 
         switch update.stage {
         case .partial:

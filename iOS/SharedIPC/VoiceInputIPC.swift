@@ -30,8 +30,16 @@ public enum VoiceInputAppGroup {
         ipcDirectoryURL.appendingPathComponent("results.json")
     }
 
+    public static var consumedResultCursorFileURL: URL {
+        ipcDirectoryURL.appendingPathComponent("consumed_result_cursor.txt")
+    }
+
     public static var commandFileURL: URL {
         ipcDirectoryURL.appendingPathComponent("command.json")
+    }
+
+    public static var consumedCommandCursorFileURL: URL {
+        ipcDirectoryURL.appendingPathComponent("consumed_command_cursor.txt")
     }
 
     public static var sharedDefaults: UserDefaults {
@@ -274,11 +282,11 @@ public final class VoiceIPCStore: @unchecked Sendable {
         return d
     }()
 
-    private static let lastConsumedResultKey = "ipc.lastConsumedResultId"
-    private static let lastConsumedCommandKey = "ipc.lastConsumedCommandId"
     private static let pendingWakeTimestampKey = "ipc.pendingWakeRequestedAt"
     private static let maxQueuedResults = 48
     private let queueLock = NSLock()
+    private var cachedConsumedResultId: String?
+    private var cachedConsumedCommandId: String?
 
     public init() {}
 
@@ -320,26 +328,34 @@ public final class VoiceIPCStore: @unchecked Sendable {
         }
     }
 
-    public func consumePendingResults(maxAge: TimeInterval = 15) -> [VoiceIPCResult] {
+    public func consumePendingResults(maxAge: TimeInterval = 20) -> [VoiceIPCResult] {
         queueLock.lock()
         defer { queueLock.unlock() }
         guard let queue = read([VoiceIPCResult].self, from: VoiceInputAppGroup.resultsQueueFileURL),
-              !queue.isEmpty else {
+              !queue.isEmpty,
+              let newest = queue.last else {
             return []
         }
-        let defaults = VoiceInputAppGroup.sharedDefaults
-        let lastId = defaults.string(forKey: Self.lastConsumedResultKey)
-        let freshItems: [VoiceIPCResult]
+
+        let lastId = readCursor(from: VoiceInputAppGroup.consumedResultCursorFileURL) ?? cachedConsumedResultId
+        if lastId == newest.id {
+            cachedConsumedResultId = newest.id
+            return []
+        }
+
+        let candidateItems: [VoiceIPCResult]
         if let lastId, let idx = queue.lastIndex(where: { $0.id == lastId }) {
             let nextIdx = queue.index(after: idx)
-            freshItems = nextIdx < queue.endIndex ? Array(queue[nextIdx...]) : []
+            candidateItems = nextIdx < queue.endIndex ? Array(queue[nextIdx...]) : []
         } else {
-            let now = Date()
-            freshItems = queue.filter { now.timeIntervalSince($0.createdAt) <= maxAge }
+            candidateItems = queue
         }
-        if let newest = queue.last {
-            defaults.set(newest.id, forKey: Self.lastConsumedResultKey)
-        }
+
+        let now = Date()
+        let freshItems = candidateItems.filter { now.timeIntervalSince($0.createdAt) <= maxAge }
+
+        cachedConsumedResultId = newest.id
+        writeCursor(newest.id, to: VoiceInputAppGroup.consumedResultCursorFileURL)
         return freshItems
     }
 
@@ -352,16 +368,35 @@ public final class VoiceIPCStore: @unchecked Sendable {
         DarwinNotificationBridge.post(VoiceDarwinNotification.command)
     }
 
-    public func consumePendingCommand() -> VoiceIPCCommand? {
+    public func consumePendingCommand(maxAge: TimeInterval = 15) -> VoiceIPCCommand? {
+        queueLock.lock()
+        defer { queueLock.unlock() }
         guard let command = read(VoiceIPCCommand.self, from: VoiceInputAppGroup.commandFileURL) else {
             return nil
         }
-        let defaults = VoiceInputAppGroup.sharedDefaults
-        if defaults.string(forKey: Self.lastConsumedCommandKey) == command.id {
+        let lastId = readCursor(from: VoiceInputAppGroup.consumedCommandCursorFileURL) ?? cachedConsumedCommandId
+        if lastId == command.id {
+            cachedConsumedCommandId = command.id
             return nil
         }
-        defaults.set(command.id, forKey: Self.lastConsumedCommandKey)
+        cachedConsumedCommandId = command.id
+        writeCursor(command.id, to: VoiceInputAppGroup.consumedCommandCursorFileURL)
+        guard Date().timeIntervalSince(command.timestamp) <= maxAge else {
+            return nil
+        }
         return command
+    }
+
+    private func readCursor(from url: URL) -> String? {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func writeCursor(_ id: String, to url: URL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? id.write(to: url, atomically: true, encoding: .utf8)
     }
 
     private func write<T: Encodable>(_ value: T, to url: URL) {

@@ -16,6 +16,7 @@ protocol VoiceBarViewDelegate: AnyObject {
 final class VoiceBarView: UIView {
     weak var delegate: VoiceBarViewDelegate?
 
+    private let topHairline = UIView()
     private let typingButton = UIButton(type: .system)
     private let globeButton = UIButton(type: .system)
     private let dictationButton = UIButton(type: .system)
@@ -46,24 +47,30 @@ final class VoiceBarView: UIView {
     }
 
     private func setup() {
-        backgroundColor = .secondarySystemBackground
+        backgroundColor = YiJieTheme.keyboardBarBgUI
+
+        topHairline.backgroundColor = YiJieTheme.keyboardBarHairlineUI
+        topHairline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topHairline)
 
         typingButton.setImage(UIImage(systemName: "keyboard"), for: .normal)
-        typingButton.tintColor = .label
+        typingButton.tintColor = YiJieTheme.textPrimaryUI
         typingButton.addTarget(self, action: #selector(tapTyping), for: .touchUpInside)
 
         globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
-        globeButton.tintColor = .label
+        globeButton.tintColor = YiJieTheme.textPrimaryUI
         globeButton.addTarget(self, action: #selector(tapGlobe), for: .touchUpInside)
         globeButton.isHidden = true
 
-        dictationButton.backgroundColor = .tertiarySystemFill
+        dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
         dictationButton.layer.cornerRadius = 22
         dictationButton.layer.cornerCurve = .continuous
+        dictationButton.layer.borderWidth = 1
+        dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
         dictationButton.addTarget(self, action: #selector(tapDictation), for: .touchUpInside)
 
         statusLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        statusLabel.textColor = .label
+        statusLabel.textColor = YiJieTheme.textPrimaryUI
         statusLabel.text = "轻点说话"
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -73,7 +80,7 @@ final class VoiceBarView: UIView {
         levelStack.alignment = .center
         barHeightConstraints.removeAll()
         for bar in levelBars {
-            bar.backgroundColor = .label
+            bar.backgroundColor = YiJieTheme.accentUI
             bar.layer.cornerRadius = 1.5
             bar.translatesAutoresizingMaskIntoConstraints = false
             let heightConstraint = bar.heightAnchor.constraint(equalToConstant: 5)
@@ -85,7 +92,7 @@ final class VoiceBarView: UIView {
             levelStack.addArrangedSubview(bar)
         }
 
-        micIconView.tintColor = .label
+        micIconView.tintColor = YiJieTheme.accentUI
         micIconView.setContentHuggingPriority(.required, for: .horizontal)
         micIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
         levelStack.setContentHuggingPriority(.required, for: .horizontal)
@@ -112,9 +119,10 @@ final class VoiceBarView: UIView {
         configureBadge(restoreButton, title: "原")
         restoreButton.addTarget(self, action: #selector(tapRestore), for: .touchUpInside)
         restoreButton.isHidden = true
+        updateRestoreBadge()
 
         deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        deleteButton.tintColor = .label
+        deleteButton.tintColor = YiJieTheme.textPrimaryUI
         deleteButton.addTarget(self, action: #selector(tapDelete), for: .touchUpInside)
         let deleteLongPress = UILongPressGestureRecognizer(target: self, action: #selector(deleteLongPress(_:)))
         deleteLongPress.minimumPressDuration = 0.35
@@ -125,11 +133,11 @@ final class VoiceBarView: UIView {
         globeButton.addGestureRecognizer(globeLongPress)
 
         returnButton.setImage(UIImage(systemName: "return"), for: .normal)
-        returnButton.tintColor = .label
+        returnButton.tintColor = YiJieTheme.textPrimaryUI
         returnButton.addTarget(self, action: #selector(tapReturn), for: .touchUpInside)
 
-        accessBanner.font = .systemFont(ofSize: 11)
-        accessBanner.textColor = .secondaryLabel
+        accessBanner.font = .systemFont(ofSize: 11, weight: .medium)
+        accessBanner.textColor = YiJieTheme.textMutedUI
         accessBanner.textAlignment = .center
         accessBanner.numberOfLines = 1
         accessBanner.isHidden = true
@@ -154,6 +162,10 @@ final class VoiceBarView: UIView {
         accessBanner.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
+            topHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topHairline.topAnchor.constraint(equalTo: topAnchor),
+            topHairline.heightAnchor.constraint(equalToConstant: 1),
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -169,8 +181,8 @@ final class VoiceBarView: UIView {
     private func configureBadge(_ button: UIButton, title: String) {
         var config = UIButton.Configuration.filled()
         config.title = title
-        config.baseBackgroundColor = .tertiarySystemFill
-        config.baseForegroundColor = .label
+        config.baseBackgroundColor = YiJieTheme.keyboardPolishOffBgUI
+        config.baseForegroundColor = YiJieTheme.keyboardPolishOffFgUI
         config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -203,27 +215,30 @@ final class VoiceBarView: UIView {
             isSleeping = true
             setRecordingAppearance(false)
             statusLabel.text = "后台已休眠 · 轻点唤醒"
-            statusLabel.textColor = .secondaryLabel
+            statusLabel.textColor = YiJieTheme.keyboardSleepingPillTextUI
             micIconView.image = UIImage(systemName: "bolt.fill")
-            micIconView.tintColor = .secondaryLabel
+            micIconView.tintColor = YiJieTheme.keyboardSleepingPillTextUI
             levelStack.isHidden = true
-            dictationButton.backgroundColor = .tertiarySystemFill
-            dictationButton.layer.borderWidth = 0
+            dictationButton.backgroundColor = YiJieTheme.keyboardSleepingPillBgUI
+            dictationButton.layer.borderWidth = 1
+            dictationButton.layer.borderColor = YiJieTheme.keyboardSleepingPillBorderUI.cgColor
             updateAudioLevel(0)
             return
         }
 
         isSleeping = false
         levelStack.isHidden = false
-        dictationButton.layer.borderWidth = 0
         statusLabel.text = status.statusText.isEmpty ? status.state.shortLabel : status.statusText
         let recording = status.state == .listening || status.state == .capturing
-        statusLabel.textColor = recording ? .systemBackground : .label
+        statusLabel.textColor = recording ? YiJieTheme.onDarkPrimaryUI : YiJieTheme.textPrimaryUI
         micIconView.image = UIImage(systemName: recording ? "mic.fill" : "mic")
-        micIconView.tintColor = recording
-            ? UIColor(red: 0.96, green: 0.34, blue: 0.30, alpha: 1.0)
-            : .label
+        micIconView.tintColor = recording ? YiJieTheme.recordingOnDarkUI : YiJieTheme.accentUI
         setRecordingAppearance(recording)
+        if !recording {
+            dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
+            dictationButton.layer.borderWidth = 1
+            dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
+        }
         updateAudioLevel(status.audioLevel)
     }
 
@@ -233,13 +248,13 @@ final class VoiceBarView: UIView {
 
     func updateAudioLevel(_ level: Float) {
         let normalized = max(0, min(1, level))
-        // Center-peaked organic 5-bar envelope; monochrome crisp contrast (no red-on-blue clash).
+        // Center-peaked organic 5-bar envelope: champagne gold on dark emerald pill, emerald/gold on idle.
         let weights: [Float] = [0.55, 0.85, 1.0, 0.85, 0.55]
         let thresholds: [Float] = [0.06, 0.18, 0.34, 0.52, 0.72]
-        let activeColor: UIColor = isRecording ? .systemBackground : .label
+        let activeColor: UIColor = isRecording ? YiJieTheme.goldLightUI : YiJieTheme.accentUI
         let inactiveColor: UIColor = isRecording
-            ? UIColor.systemBackground.withAlphaComponent(0.32)
-            : .tertiaryLabel
+            ? YiJieTheme.goldLightUI.withAlphaComponent(0.30)
+            : YiJieTheme.textMutedUI.withAlphaComponent(0.32)
         for (index, bar) in levelBars.enumerated() {
             let active = normalized >= thresholds[index]
             let height = 5 + CGFloat(normalized * weights[index]) * 18
@@ -252,11 +267,21 @@ final class VoiceBarView: UIView {
 
     private func updatePolishBadge() {
         var config = polishButton.configuration ?? UIButton.Configuration.filled()
-        config.baseBackgroundColor = polishEnabled ? .label : .tertiarySystemFill
-        config.baseForegroundColor = polishEnabled ? .systemBackground : .secondaryLabel
+        config.baseBackgroundColor = polishEnabled ? YiJieTheme.keyboardPolishOnBgUI : YiJieTheme.keyboardPolishOffBgUI
+        config.baseForegroundColor = polishEnabled ? YiJieTheme.keyboardPolishOnFgUI : YiJieTheme.keyboardPolishOffFgUI
+        config.background.strokeColor = polishEnabled ? .clear : YiJieTheme.keyboardPolishOffBorderUI
+        config.background.strokeWidth = polishEnabled ? 0 : 1
         polishButton.configuration = config
         polishButton.alpha = 1
-        polishButton.layer.borderWidth = 0
+    }
+
+    private func updateRestoreBadge() {
+        var config = restoreButton.configuration ?? UIButton.Configuration.filled()
+        config.baseBackgroundColor = YiJieTheme.goldSoftUI
+        config.baseForegroundColor = YiJieTheme.keyboardSleepingPillTextUI
+        config.background.strokeColor = YiJieTheme.goldBorderUI
+        config.background.strokeWidth = 1
+        restoreButton.configuration = config
     }
 
     private func setRecordingAppearance(_ recording: Bool) {
@@ -265,24 +290,43 @@ final class VoiceBarView: UIView {
         pulseLayer?.removeFromSuperlayer()
         pulseLayer = nil
         if recording {
-            // Crisp dark ink pill (white in dark mode) with subtle breathe — zero harsh red/blue clash.
-            dictationButton.backgroundColor = .label
+            // Deep emerald recording pill with terracotta mic & subtle champagne-gold breathe.
+            dictationButton.backgroundColor = YiJieTheme.keyboardRecordingPillBgUI
+            dictationButton.layer.borderWidth = 1
+            dictationButton.layer.borderColor = YiJieTheme.keyboardRecordingPillBorderUI.cgColor
             let pulse = CALayer()
-            pulse.backgroundColor = UIColor.label.withAlphaComponent(0.18).cgColor
+            pulse.backgroundColor = YiJieTheme.goldLightUI.withAlphaComponent(0.16).cgColor
             pulse.cornerRadius = dictationButton.layer.cornerRadius
             pulse.frame = dictationButton.bounds
             dictationButton.layer.insertSublayer(pulse, at: 0)
             pulseLayer = pulse
             let anim = CABasicAnimation(keyPath: "opacity")
             anim.fromValue = 0.0
-            anim.toValue = 0.35
-            anim.duration = 0.75
+            anim.toValue = 0.42
+            anim.duration = 0.85
             anim.autoreverses = true
             anim.repeatCount = .infinity
             pulse.add(anim, forKey: "pulse")
         } else if !isSleeping {
-            dictationButton.backgroundColor = .tertiarySystemFill
+            dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
+            dictationButton.layer.borderWidth = 1
+            dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
         }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        if isSleeping {
+            dictationButton.layer.borderColor = YiJieTheme.keyboardSleepingPillBorderUI.cgColor
+        } else if isRecording {
+            dictationButton.layer.borderColor = YiJieTheme.keyboardRecordingPillBorderUI.cgColor
+            pulseLayer?.backgroundColor = YiJieTheme.goldLightUI.withAlphaComponent(0.16).cgColor
+        } else {
+            dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
+        }
+        updatePolishBadge()
+        updateRestoreBadge()
     }
 
     override func layoutSubviews() {
