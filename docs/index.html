@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>一芥语音输入 · Voice Input — 离线语音输入法</title>
+  <meta name="description" content="一芥语音输入（Voice Input）：完全本地离线的 iOS / macOS 语音识别、口语润色与自定义键盘。" />
+  <style>
+    :root {
+      --canvas: #F6F3EA;
+      --surface: #FFFDF8;
+      --surface-alt: #F3EDE0;
+      --border: #DFD8C8;
+      --gold-border: #DDCAA5;
+      --text: #16231F;
+      --body: #3D4D47;
+      --muted: #66756F;
+      --accent: #163B31;
+      --gold-ink: #8A6630;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #0A1C16;
+        --surface: #0E2720;
+        --surface-alt: #163B31;
+        --border: rgba(228, 199, 141, 0.2);
+        --gold-border: rgba(228, 199, 141, 0.34);
+        --text: #F4F1E8;
+        --body: #C6D4CE;
+        --muted: #8EA59D;
+        --accent: #E4C78D;
+        --gold-ink: #E4C78D;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--canvas);
+      color: var(--text);
+      line-height: 1.7;
+    }
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 40px 20px 72px;
+    }
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--gold-border);
+      border-radius: 20px;
+      padding: 32px 28px;
+      margin-bottom: 20px;
+    }
+    .pill {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--gold-ink);
+      background: var(--surface-alt);
+      border: 1px solid var(--gold-border);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 12px;
+    }
+    h1 { font-size: 28px; margin: 4px 0 10px; line-height: 1.25; }
+    p { font-size: 15px; color: var(--body); margin: 0 0 14px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+    .btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--gold-border);
+      background: var(--surface-alt);
+      color: var(--text);
+    }
+    .btn-primary {
+      background: linear-gradient(120deg, #F6E9CB, #E4CB96);
+      color: #16231F;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .item h2 { font-size: 16px; margin: 0 0 6px; }
+    .item p { font-size: 14px; margin: 0; }
+    .support {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+    }
+    .support h2 { font-size: 17px; margin: 0 0 10px; }
+    .support a { color: var(--accent); }
+    footer {
+      text-align: center;
+      margin-top: 28px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <span class="pill">一芥智能 · 本地离线语音输入</span>
+      <h1>一芥语音输入（Voice Input）</h1>
+      <p>完全运行在 Apple Silicon / iPhone 本地的离线语音识别与口语润色输入法。无需云端转写，低延迟实时上屏，支持灵动岛状态显示、自定义系统键盘与识别后热词替换。</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="./privacy.html">隐私政策 / Privacy Policy</a>
+        <a class="btn" href="https://github.com/scottzx/voice-input-mac">GitHub 项目主页</a>
+      </div>
+    </section>
+
+    <section class="grid">
+      <article class="item">
+        <h2>端侧离线识别</h2>
+        <p>内置 SenseVoice 端侧语音模型，所有语音在设备本地实时转写，不上传云端。</p>
+      </article>
+      <article class="item">
+        <h2>本地口语润色 &amp; 热词</h2>
+        <p>可选内置 Qwen3 轻量润色与确定性识别后热词替换，自动去除口癖并修正专业名词。</p>
+      </article>
+      <article class="item">
+        <h2>系统键盘 &amp; 灵动岛</h2>
+        <p>在任意 App 内一键语音输入、随时切文字精修，灵动岛实时展示录音状态与自动休眠。</p>
+      </article>
+    </section>
+
+    <section class="support">
+      <h2>技术支持 / Support</h2>
+      <p>遇到模型下载、键盘权限或使用问题，欢迎随时反馈：</p>
+      <p>
+        · GitHub Issues：<a href="https://github.com/scottzx/voice-input-mac/issues">github.com/scottzx/voice-input-mac/issues</a><br />
+        · 邮箱：<a href="mailto:139930214@qq.com">139930214@qq.com</a><br />
+        · 隐私政策：<a href="./privacy.html">https://scottzx.github.io/voice-input-mac/privacy.html</a>
+      </p>
+    </section>
+
+    <footer>
+      © 2026 YiJie / Voice Input · 100% On-Device Privacy-First Dictation
+    </footer>
+  </main>
+</body>
+</html>

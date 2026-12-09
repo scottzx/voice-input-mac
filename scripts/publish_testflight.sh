@@ -63,7 +63,7 @@ fi
 
 # Strictly increasing numeric build number unless caller overrides IOS_BUILD_NUMBER.
 BUILD_NUM="${IOS_BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
-MARKETING_VER="${IOS_MARKETING_VERSION:-0.4.0}"
+MARKETING_VER="${IOS_MARKETING_VERSION:-1.0.0}"
 
 echo "==> Preparing llama.xcframework and generating Xcode project (v${MARKETING_VER} build ${BUILD_NUM})"
 "$ROOT/scripts/fetch_llama_xcframework.sh" "$ROOT/Vendor/llama.xcframework"
