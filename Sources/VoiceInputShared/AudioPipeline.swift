@@ -1,6 +1,7 @@
 import Foundation
 
-/// Owns the energy VAD. All methods hop onto `queue`; callers never touch `EnergyVAD` directly.
+/// Owns the streaming VAD (CoreML Silero VAD v6 neural engine when bundled, falling back cleanly
+/// to `EnergyVAD` if unavailable). All methods hop onto `queue`; callers never touch VAD state directly.
 public final class AudioPipeline: @unchecked Sendable {
     public struct Snapshot: Sendable {
         public var events: [EnergyVAD.Event]
@@ -10,6 +11,8 @@ public final class AudioPipeline: @unchecked Sendable {
         public var noiseFloor: Float
         public var startGate: Float
         public var endGate: Float
+        /// Neural speech probability (`0...1`) when Silero VAD is active, else `0`.
+        public var speechProbability: Float
 
         public init(
             events: [EnergyVAD.Event],
@@ -18,7 +21,8 @@ public final class AudioPipeline: @unchecked Sendable {
             voiceLikely: Bool,
             noiseFloor: Float = 0,
             startGate: Float = 0,
-            endGate: Float = 0
+            endGate: Float = 0,
+            speechProbability: Float = 0
         ) {
             self.events = events
             self.rms = rms
@@ -27,53 +31,103 @@ public final class AudioPipeline: @unchecked Sendable {
             self.noiseFloor = noiseFloor
             self.startGate = startGate
             self.endGate = endGate
+            self.speechProbability = speechProbability
         }
     }
 
     public let queue = DispatchQueue(label: "voice.input.audio")
-    private var vad = EnergyVAD()
+    private var energyVAD = EnergyVAD()
+    private var sileroVAD: SileroVAD?
+    public let isUsingNeuralVAD: Bool
 
-    public init() {}
+    public var vadBackendName: String {
+        isUsingNeuralVAD ? "Silero VAD v6 (CoreML)" : "Energy VAD"
+    }
+
+    public init(preferNeuralVAD: Bool = true) {
+        if preferNeuralVAD, let neural = try? SileroVAD() {
+            self.sileroVAD = neural
+            self.isUsingNeuralVAD = true
+        } else {
+            self.sileroVAD = nil
+            self.isUsingNeuralVAD = false
+        }
+    }
 
     public func setSensitivity(_ value: Float) {
-        queue.async { self.vad.setSensitivity(value) }
+        queue.async {
+            self.energyVAD.setSensitivity(value)
+            self.sileroVAD?.setSensitivity(value)
+        }
     }
 
     public func updateConfig(_ config: EnergyVAD.Config) {
-        queue.async { self.vad.updateConfig(config) }
+        queue.async {
+            self.energyVAD.updateConfig(config)
+            self.sileroVAD?.applyTiming(from: config)
+        }
     }
 
     public func reset() {
-        queue.async { self.vad.reset() }
+        queue.async {
+            self.energyVAD.reset()
+            self.sileroVAD?.reset()
+        }
     }
 
     public func currentUtteranceSnapshot(maxSeconds: Double = 10, then: @escaping ([Float]) -> Void) {
         queue.async {
-            let maxSamples = Int(Double(self.vad.config.sampleRate) * maxSeconds)
-            then(self.vad.currentUtteranceSnapshot(maxSamples: maxSamples))
+            if let silero = self.sileroVAD {
+                let maxSamples = Int(Double(silero.config.sampleRate) * maxSeconds)
+                then(silero.currentUtteranceSnapshot(maxSamples: maxSamples))
+            } else {
+                let maxSamples = Int(Double(self.energyVAD.config.sampleRate) * maxSeconds)
+                then(self.energyVAD.currentUtteranceSnapshot(maxSamples: maxSamples))
+            }
         }
     }
 
     public func process(_ samples: [Float], then: @escaping (Snapshot) -> Void) {
         queue.async {
-            let events = self.vad.process(samples)
-            then(
-                Snapshot(
-                    events: events,
-                    rms: self.vad.lastRMS,
-                    inSpeech: self.vad.inSpeech,
-                    voiceLikely: self.vad.lastVoiceLikely,
-                    noiseFloor: self.vad.noiseFloor,
-                    startGate: self.vad.currentStartGate,
-                    endGate: self.vad.currentEndGate
+            if let silero = self.sileroVAD {
+                let events = silero.process(samples)
+                then(
+                    Snapshot(
+                        events: events,
+                        rms: silero.lastRMS,
+                        inSpeech: silero.inSpeech,
+                        voiceLikely: silero.lastVoiceLikely,
+                        noiseFloor: 0,
+                        startGate: silero.config.startThreshold,
+                        endGate: silero.config.endThreshold,
+                        speechProbability: silero.lastSpeechProbability
+                    )
                 )
-            )
+            } else {
+                let events = self.energyVAD.process(samples)
+                then(
+                    Snapshot(
+                        events: events,
+                        rms: self.energyVAD.lastRMS,
+                        inSpeech: self.energyVAD.inSpeech,
+                        voiceLikely: self.energyVAD.lastVoiceLikely,
+                        noiseFloor: self.energyVAD.noiseFloor,
+                        startGate: self.energyVAD.currentStartGate,
+                        endGate: self.energyVAD.currentEndGate,
+                        speechProbability: 0
+                    )
+                )
+            }
         }
     }
 
     public func flush(then: @escaping (EnergyVAD.Event?) -> Void) {
         queue.async {
-            then(self.vad.flush())
+            if let silero = self.sileroVAD {
+                then(silero.flush())
+            } else {
+                then(self.energyVAD.flush())
+            }
         }
     }
 }

@@ -30,6 +30,7 @@
 		E18402CD0CABA3DC0F48F2AC /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
 		0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA51334A50A302E676D950F1 /* Assets.xcassets */; };
 		7CD14DCFB6E01935DC67FF0C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5626757FAEB64F538DCEAD84 /* PrivacyInfo.xcprivacy */; };
+		1F7342BF69550D71F759FA13 /* SileroVAD.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = 7C3DD4C9EF1754B6E9CFDFDD /* SileroVAD.mlmodelc */; };
 		148678408C3919D2123D88DF /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D8BB8C5BE5729C7BE5490C64 /* PrivacyInfo.xcprivacy */; };
 		1C7C0E6FADA45FE82FFCD4AA /* pinyin_lexicon.tsv in Resources */ = {isa = PBXBuildFile; fileRef = BC25AC51904CCBBD07674460 /* pinyin_lexicon.tsv */; };
 		C26BBF379C4CA189BC540EE0 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FB8E6532CE75F6C68217CEE6 /* PrivacyInfo.xcprivacy */; };
@@ -74,6 +75,7 @@
 /* Begin PBXFileReference section */
 		363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InlineUtteranceEditor.swift; path = ../Sources/VoiceInputShared/InlineUtteranceEditor.swift; sourceTree = "<group>"; };
 		1D0D1EFDE511A85DD338C6E6 /* PinyinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PinyinEngine.swift; path = ../Sources/VoiceInputShared/PinyinEngine.swift; sourceTree = "<group>"; };
+		7C3DD4C9EF1754B6E9CFDFDD /* SileroVAD.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SileroVAD.mlmodelc; path = ../Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc; sourceTree = "<group>"; };
 		3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceInputIPC.swift; path = SharedIPC/VoiceInputIPC.swift; sourceTree = "<group>"; };
 		78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = SharedIPC/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YiJieTheme.swift; path = SharedIPC/YiJieTheme.swift; sourceTree = "<group>"; };
@@ -307,6 +309,7 @@
 			files = (
 				0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */,
 				7CD14DCFB6E01935DC67FF0C /* PrivacyInfo.xcprivacy in Resources */,
+				1F7342BF69550D71F759FA13 /* SileroVAD.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

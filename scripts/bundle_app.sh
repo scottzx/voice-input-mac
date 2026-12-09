@@ -19,6 +19,9 @@ cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then
     cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
+if [[ -d "$ROOT/Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc" ]]; then
+    rsync -a "$ROOT/Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc" "$APP/Contents/Resources/"
+fi
 
 MODEL_NAME="SenseVoiceSmall-Q8_0.gguf"
 BUNDLE_MODEL="${BUNDLE_MODEL:-0}"

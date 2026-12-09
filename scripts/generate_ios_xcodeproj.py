@@ -108,6 +108,12 @@ def generate() -> None:
         lex_bfid = make_id(f"bf:Keyboard:Resources:{kb_lexicon_rel}")
         kb_resources.append((lex_bfid, lex_fid, "pinyin_lexicon.tsv"))
 
+    silero_rel = "../Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc"
+    if (IOS_DIR / silero_rel).exists():
+        silero_fid = add_file(silero_rel, "folder")
+        silero_bfid = make_id(f"bf:App:Resources:{silero_rel}")
+        app_resources.append((silero_bfid, silero_fid, "SileroVAD.mlmodelc"))
+
     # Product file references
     app_prod_id = make_id("product:VoiceInputiOS.app")
     kb_prod_id = make_id("product:VoiceInputKeyboard.appex")

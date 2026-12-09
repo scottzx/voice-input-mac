@@ -356,6 +356,17 @@ private struct VoiceHomeTab: View {
             .listRowBackground(YiJieTheme.surface)
             .listRowSeparatorTint(YiJieTheme.hairline)
 
+            Picker(selection: $controller.vadSensitivity) {
+                ForEach(VADSensitivityPreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            } label: {
+                Label("收音灵敏度", systemImage: "waveform.and.mic")
+                    .foregroundStyle(YiJieTheme.textPrimary)
+            }
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+
             Picker(selection: $controller.vadPreset) {
                 ForEach(VADPausePreset.allCases) { preset in
                     Text(preset.title).tag(preset)
@@ -705,6 +716,11 @@ private struct SettingsTab: View {
     private var diagnosticsSection: some View {
         Section {
             DisclosureGroup("查看内存、麦克风与运行日志", isExpanded: $showDiagnostics) {
+                LabeledContent("人声检测引擎") {
+                    Text(controller.vadBackendName)
+                        .font(.caption)
+                        .foregroundStyle(YiJieTheme.textMuted)
+                }
                 LabeledContent("当前麦克风") {
                     Text(controller.activeMicRoute)
                         .font(.caption)
