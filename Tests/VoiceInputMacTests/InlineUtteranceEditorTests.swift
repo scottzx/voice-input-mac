@@ -105,6 +105,7 @@ final class InlineUtteranceEditorTests: XCTestCase {
 
         // Final applies ONE single clean diff against the actual buffer content
         let finalOp = editor.apply(utteranceId: "u1", stage: .final, rawASR: "就是我如果说话够快识别到一些以后", text: "就是我如果说话够快，识别到一些以后。", usedLLM: true) { buffer.hasSuffix($0) }
+        XCTAssertEqual(editor.lastReplacedText, "如果说话够快识别到一些以后")
         apply(finalOp)
         XCTAssertEqual(buffer, "就是我如果说话够快，识别到一些以后。")
     }

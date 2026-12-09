@@ -6,41 +6,62 @@ import Foundation
 import VoiceInputShared
 
 public final class TextInserter {
+    private struct QueuedOperation {
+        let operation: InlineTextOperation
+        let expectedDeletedText: String?
+    }
+
     private var savedPasteboardItems: [NSPasteboardItem]?
     private var lastPasteChangeCount: Int?
     private var restoreWorkItem: DispatchWorkItem?
-    private var opQueue: [InlineTextOperation] = []
+    private var opQueue: [QueuedOperation] = []
     private var isProcessingOp = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private let pasteSettleSeconds: TimeInterval
+    private let backspaceBatchSize: Int
+    private let backspaceBatchDelaySeconds: TimeInterval
     private let backspaceSettleProvider: (Int) -> TimeInterval
+    private let selectTrailingExecutor: ((String) -> Bool)?
+    private let readBeforeCaretExecutor: ((Int) -> String?)?
     private let deleteExecutor: ((Int) -> Bool)?
     private let insertExecutor: ((String) -> Bool)?
+    public private(set) var lastReplaceMode: String = ""
 
     public init() {
         self.pasteSettleSeconds = 0.075
+        self.backspaceBatchSize = 8
+        self.backspaceBatchDelaySeconds = 0.012
         self.backspaceSettleProvider = Self.backspaceSettleDelay(for:)
+        self.selectTrailingExecutor = nil
+        self.readBeforeCaretExecutor = nil
         self.deleteExecutor = nil
         self.insertExecutor = nil
     }
 
     init(
         pasteSettleSeconds: TimeInterval,
+        backspaceBatchSize: Int = 8,
+        backspaceBatchDelaySeconds: TimeInterval = 0.005,
         backspaceSettleProvider: @escaping (Int) -> TimeInterval,
+        selectTrailingExecutor: ((String) -> Bool)? = nil,
+        readBeforeCaretExecutor: ((Int) -> String?)? = nil,
         deleteExecutor: @escaping (Int) -> Bool,
         insertExecutor: @escaping (String) -> Bool
     ) {
         self.pasteSettleSeconds = pasteSettleSeconds
+        self.backspaceBatchSize = max(1, backspaceBatchSize)
+        self.backspaceBatchDelaySeconds = max(0, backspaceBatchDelaySeconds)
         self.backspaceSettleProvider = backspaceSettleProvider
+        self.selectTrailingExecutor = selectTrailingExecutor
+        self.readBeforeCaretExecutor = readBeforeCaretExecutor
         self.deleteExecutor = deleteExecutor
         self.insertExecutor = insertExecutor
     }
 
     public static func backspaceSettleDelay(for deleteCount: Int) -> TimeInterval {
         guard deleteCount > 0 else { return 0 }
-        // Scale settle delay with backspace count so Chromium/Electron editors finish processing
-        // all synthetic Backspace events before ⌘V pastes replacement text.
-        return min(0.24, max(0.06, Double(deleteCount) * 0.003 + 0.04))
+        // Conservative settle delay for apps where AX range selection & readback are unavailable.
+        return min(0.60, max(0.08, Double(deleteCount) * 0.008 + 0.05))
     }
 
     public var hasPendingOperations: Bool {
@@ -91,6 +112,10 @@ public final class TextInserter {
                   let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
                 return false
             }
+            // Explicitly clear modifier flags so a held ⌘/⌥ hotkey can never turn Backspace into
+            // ⌘+Backspace (delete whole line) or ⌥+Backspace (delete word).
+            down.flags = []
+            up.flags = []
             down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
             up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
             down.post(tap: .cgSessionEventTap)
@@ -101,12 +126,16 @@ public final class TextInserter {
 
     /// Executes a shared `InlineTextOperation` in strict FIFO order so a subsequent utterance's
     /// insert/replace can never overtake an earlier replace's delayed paste or clobber the clipboard.
+    ///
+    /// When `expectedDeletedText` is provided for `.replace`, prefers atomic AX range selection +
+    /// a single `⌘V` (zero synthetic Backspaces), falling back to paced Backspace batches verified
+    /// via AX readback before pasting.
     @discardableResult
-    public func apply(_ operation: InlineTextOperation) -> Bool {
+    public func apply(_ operation: InlineTextOperation, expectedDeletedText: String? = nil) -> Bool {
         if deleteExecutor == nil && insertExecutor == nil && !isTrusted {
             return false
         }
-        opQueue.append(operation)
+        opQueue.append(QueuedOperation(operation: operation, expectedDeletedText: expectedDeletedText))
         if !isProcessingOp {
             drainOperationQueue()
         }
@@ -124,7 +153,7 @@ public final class TextInserter {
             return
         }
         isProcessingOp = true
-        let operation = opQueue.removeFirst()
+        let item = opQueue.removeFirst()
 
         let runDelete: (Int) -> Bool = { [weak self] count in
             guard let self else { return false }
@@ -136,8 +165,20 @@ public final class TextInserter {
             if let custom = self.insertExecutor { return custom(text) }
             return self.insert(text)
         }
+        let runSelectTrailing: (String) -> Bool = { [weak self] target in
+            guard let self else { return false }
+            if let custom = self.selectTrailingExecutor { return custom(target) }
+            if self.deleteExecutor != nil || self.insertExecutor != nil { return false }
+            return self.selectTrailingTextViaAX(target)
+        }
+        let runReadBeforeCaret: (Int) -> String? = { [weak self] maxChars in
+            guard let self else { return nil }
+            if let custom = self.readBeforeCaretExecutor { return custom(maxChars) }
+            if self.deleteExecutor != nil || self.insertExecutor != nil { return nil }
+            return self.readTextBeforeCaret(maxChars: maxChars)
+        }
 
-        switch operation {
+        switch item.operation {
         case .insert(let text):
             guard !text.isEmpty else {
                 drainOperationQueue()
@@ -147,20 +188,180 @@ public final class TextInserter {
             scheduleNextOp(after: pasteSettleSeconds)
 
         case .replace(let deleteCount, let insertText):
-            if deleteCount > 0 {
-                _ = runDelete(deleteCount)
-            }
-            let bsDelay = backspaceSettleProvider(deleteCount)
-            if insertText.isEmpty {
-                scheduleNextOp(after: bsDelay)
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + bsDelay) { [weak self] in
-                    guard let self else { return }
+            // Fast path: atomically select the exact trailing text via AX and replace with ONE ⌘V
+            // (or ONE Backspace when deleting). Eliminates 50–120 Backspace storms in Electron/Web.
+            if deleteCount > 0,
+               let expected = item.expectedDeletedText,
+               !expected.isEmpty,
+               runSelectTrailing(expected) {
+                lastReplaceMode = "axSelect"
+                if insertText.isEmpty {
+                    _ = runDelete(1)
+                    scheduleNextOp(after: 0.05)
+                } else {
                     _ = runInsert(insertText)
-                    self.scheduleNextOp(after: self.pasteSettleSeconds)
+                    scheduleNextOp(after: pasteSettleSeconds)
+                }
+                return
+            }
+
+            // Fallback path: send Backspaces in paced batches, then wait until AX readback confirms
+            // deletion finished (or a scaled settle timeout elapses) before pasting `insertText`.
+            lastReplaceMode = "backspace"
+            let maxRead = max(200, deleteCount + 30)
+            let beforeSnapshot = (deleteCount > 0) ? runReadBeforeCaret(maxRead) : nil
+            let expectedAfterDelete: String?
+            if let beforeSnapshot,
+               let expected = item.expectedDeletedText,
+               !expected.isEmpty,
+               beforeSnapshot.hasSuffix(expected) {
+                expectedAfterDelete = String(beforeSnapshot.dropLast(expected.count))
+            } else {
+                expectedAfterDelete = nil
+            }
+
+            sendBackspacesPaced(remaining: deleteCount, runDelete: runDelete) { [weak self] in
+                guard let self else { return }
+                let finishReplace = { [weak self] in
+                    guard let self else { return }
+                    if insertText.isEmpty {
+                        self.drainOperationQueue()
+                    } else {
+                        _ = runInsert(insertText)
+                        self.scheduleNextOp(after: self.pasteSettleSeconds)
+                    }
+                }
+
+                if let expectedAfterDelete, let beforeSnapshot {
+                    let maxWait = min(1.5, max(0.35, Double(deleteCount) * 0.015))
+                    let deadline = Date().addingTimeInterval(maxWait)
+                    self.waitForDeletionSettled(
+                        expectedPrefix: expectedAfterDelete,
+                        expectedMaxLength: beforeSnapshot.count - (item.expectedDeletedText?.count ?? deleteCount),
+                        maxRead: maxRead,
+                        deadline: deadline,
+                        readBeforeCaret: runReadBeforeCaret,
+                        completion: finishReplace
+                    )
+                } else {
+                    let bsDelay = self.backspaceSettleProvider(deleteCount)
+                    if bsDelay <= 0 {
+                        finishReplace()
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + bsDelay, execute: finishReplace)
+                    }
                 }
             }
         }
+    }
+
+    private func sendBackspacesPaced(
+        remaining: Int,
+        runDelete: @escaping (Int) -> Bool,
+        completion: @escaping () -> Void
+    ) {
+        guard remaining > 0 else {
+            completion()
+            return
+        }
+        let batch = min(remaining, backspaceBatchSize)
+        _ = runDelete(batch)
+        let left = remaining - batch
+        guard left > 0 else {
+            completion()
+            return
+        }
+        if backspaceBatchDelaySeconds <= 0 {
+            DispatchQueue.main.async { [weak self] in
+                self?.sendBackspacesPaced(remaining: left, runDelete: runDelete, completion: completion)
+            }
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + backspaceBatchDelaySeconds) { [weak self] in
+                self?.sendBackspacesPaced(remaining: left, runDelete: runDelete, completion: completion)
+            }
+        }
+    }
+
+    private func waitForDeletionSettled(
+        expectedPrefix: String,
+        expectedMaxLength: Int,
+        maxRead: Int,
+        deadline: Date,
+        readBeforeCaret: @escaping (Int) -> String?,
+        completion: @escaping () -> Void
+    ) {
+        if let current = readBeforeCaret(maxRead) {
+            let anchor = String(expectedPrefix.suffix(12))
+            if current.count <= expectedMaxLength && (anchor.isEmpty || current.hasSuffix(anchor)) {
+                completion()
+                return
+            }
+        }
+        if Date() >= deadline {
+            completion()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) { [weak self] in
+            self?.waitForDeletionSettled(
+                expectedPrefix: expectedPrefix,
+                expectedMaxLength: expectedMaxLength,
+                maxRead: maxRead,
+                deadline: deadline,
+                readBeforeCaret: readBeforeCaret,
+                completion: completion
+            )
+        }
+    }
+
+    /// Selects `expectedText` immediately preceding the caret via Accessibility and verifies the
+    /// host control actually updated `kAXSelectedTextAttribute` to match `expectedText`.
+    /// Restores the collapsed caret and returns `false` if the control ignores AX selection writes.
+    private func selectTrailingTextViaAX(_ expectedText: String) -> Bool {
+        guard isTrusted, !expectedText.isEmpty, let element = focusedElement(), !isSecureElement(element) else {
+            return false
+        }
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let fullText = valueRef as? String else {
+            return false
+        }
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef else {
+            return false
+        }
+        var caretRange = CFRange(location: 0, length: 0)
+        guard CFGetTypeID(rangeRef) == AXValueGetTypeID(),
+              AXValueGetValue(rangeRef as! AXValue, .cfRange, &caretRange),
+              caretRange.length == 0 else {
+            return false
+        }
+        let nsText = fullText as NSString
+        let expectedUTF16Len = (expectedText as NSString).length
+        let caretUTF16 = caretRange.location
+        guard caretUTF16 >= expectedUTF16Len, caretUTF16 <= nsText.length else {
+            return false
+        }
+        let targetRange = NSRange(location: caretUTF16 - expectedUTF16Len, length: expectedUTF16Len)
+        let actualSlice = nsText.substring(with: targetRange)
+        guard actualSlice == expectedText else {
+            return false
+        }
+
+        var cfSelect = CFRange(location: targetRange.location, length: targetRange.length)
+        guard let selectVal = AXValueCreate(.cfRange, &cfSelect),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectVal) == .success else {
+            return false
+        }
+        if readSelectionViaAX() == expectedText {
+            return true
+        }
+        // Control ignored or mangled AX selection; restore collapsed caret before falling back.
+        var restore = CFRange(location: caretUTF16, length: 0)
+        if let restoreVal = AXValueCreate(.cfRange, &restore) {
+            _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, restoreVal)
+        }
+        return false
     }
 
     private func scheduleNextOp(after delay: TimeInterval) {

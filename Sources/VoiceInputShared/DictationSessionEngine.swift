@@ -57,7 +57,7 @@ public final class DictationSessionEngine {
             enableLiveStreaming: Bool = true,
             partialIntervalSeconds: TimeInterval = 0.45,
             minPartialSamples: Int = 6_400,
-            maxPartialSnapshotSeconds: Double = 16.0
+            maxPartialSnapshotSeconds: Double = 18.0
         ) {
             self.enableLiveStreaming = enableLiveStreaming
             self.partialIntervalSeconds = partialIntervalSeconds

@@ -18,7 +18,11 @@ public final class SileroVAD: @unchecked Sendable {
         public var minSpeechMs: Int
         /// Consecutive silence frames below `endThreshold` before ending an utterance.
         public var hangoverMs: Int
-        /// Hard utterance length cap (matches SenseVoice 30s window).
+        /// Once continuous speech exceeds `softSplitMs`, shorten hangover to `softSplitHangoverMs`
+        /// so natural mid-monologue breaths split cleanly instead of piling into a 28s blob.
+        public var softSplitMs: Int
+        public var softSplitHangoverMs: Int
+        /// Hard utterance length cap (kept aligned with live streaming snapshot window).
         public var maxUtteranceMs: Int
         /// Minimum utterance length after trimming trailing silence.
         public var minUtteranceMs: Int
@@ -36,7 +40,9 @@ public final class SileroVAD: @unchecked Sendable {
             preRollMs: Int = 320,
             minSpeechMs: Int = 96,
             hangoverMs: Int = 560,
-            maxUtteranceMs: Int = 28_000,
+            softSplitMs: Int = 10_000,
+            softSplitHangoverMs: Int = 260,
+            maxUtteranceMs: Int = 18_000,
             minUtteranceMs: Int = 240,
             startThreshold: Float = 0.26,
             endThreshold: Float = 0.12,
@@ -48,6 +54,8 @@ public final class SileroVAD: @unchecked Sendable {
             self.preRollMs = preRollMs
             self.minSpeechMs = minSpeechMs
             self.hangoverMs = hangoverMs
+            self.softSplitMs = softSplitMs
+            self.softSplitHangoverMs = softSplitHangoverMs
             self.maxUtteranceMs = maxUtteranceMs
             self.minUtteranceMs = minUtteranceMs
             self.startThreshold = startThreshold
@@ -59,6 +67,8 @@ public final class SileroVAD: @unchecked Sendable {
         public var preRollSamples: Int { sampleRate * preRollMs / 1000 }
         public var minSpeechFrames: Int { max(1, (minSpeechMs + chunkMs - 1) / chunkMs) }
         public var hangoverFrames: Int { max(1, (hangoverMs + chunkMs - 1) / chunkMs) }
+        public var softSplitSamples: Int { sampleRate * softSplitMs / 1000 }
+        public var softSplitHangoverFrames: Int { max(1, (softSplitHangoverMs + chunkMs - 1) / chunkMs) }
         public var maxUtteranceSamples: Int { sampleRate * maxUtteranceMs / 1000 }
         public var minUtteranceSamples: Int { sampleRate * minUtteranceMs / 1000 }
     }
@@ -166,7 +176,7 @@ public final class SileroVAD: @unchecked Sendable {
         var next = config
         next.preRollMs = max(280, energyConfig.preRollMs)
         next.hangoverMs = energyConfig.hangoverMs
-        next.maxUtteranceMs = energyConfig.maxUtteranceMs
+        next.maxUtteranceMs = min(energyConfig.maxUtteranceMs, 18_000)
         next.minUtteranceMs = min(energyConfig.minUtteranceMs, 260)
         config = next
     }
@@ -270,7 +280,10 @@ public final class SileroVAD: @unchecked Sendable {
         if utterance.count >= config.maxUtteranceSamples {
             return finishUtterance()
         }
-        if silenceRun >= config.hangoverFrames {
+        let activeHangoverFrames = (config.softSplitMs > 0 && utterance.count >= config.softSplitSamples)
+            ? min(config.hangoverFrames, config.softSplitHangoverFrames)
+            : config.hangoverFrames
+        if silenceRun >= activeHangoverFrames {
             return finishUtterance()
         }
         return nil

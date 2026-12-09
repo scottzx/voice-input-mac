@@ -260,7 +260,7 @@ final class PolishEnhancementsTests: XCTestCase {
     func testLocalMaxBatchCharsDefaultsTo120ForLegacyJSONAndRoundTrips() throws {
         let legacyJSON = #"{"enabled":true,"mode":"local","localModelPath":"/m.gguf","localPort":18080}"#
         let decoded = try JSONDecoder().decode(PolisherConfig.self, from: Data(legacyJSON.utf8))
-        XCTAssertEqual(decoded.localMaxBatchChars, 120)
+        XCTAssertEqual(decoded.localMaxBatchChars, PolisherConfig.defaultLocalMaxBatchChars)
 
         let custom = PolisherConfig(enabled: true, mode: .local, localModelPath: "/m.gguf", localMaxBatchChars: 80)
         let data = try JSONEncoder().encode(custom)

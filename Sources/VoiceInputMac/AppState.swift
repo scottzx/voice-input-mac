@@ -1328,13 +1328,14 @@ final class AppState: ObservableObject {
             case .insert(let t): opKind = "insert(\(t.count))"
             case .replace(let del, let ins): opKind = "replace(del=\(del),ins=\(ins.count))"
             }
-            wrote = inserter.apply(operation)
+            wrote = inserter.apply(operation, expectedDeletedText: inlineEditor.lastReplacedText)
             lastInlineEditAt = Date()
         } else {
             opKind = "none"
         }
         let guardrailTag = PolishTraceRecordFormatting.guardrailRejectionDescription(update.guardrailRejection) ?? "ok"
-        Self.diagLogger.notice("utteranceUpdate stage=\(update.stage.rawValue, privacy: .public) id=\(String(update.utteranceId.prefix(6)), privacy: .public) textLen=\(update.text.count, privacy: .public) usedLLM=\(update.usedLLM, privacy: .public) guardrail=\(guardrailTag, privacy: .public) op=\(opKind, privacy: .public) wrote=\(wrote, privacy: .public) trusted=\(self.accessibilityTrusted, privacy: .public) bundle=\(currentBundle ?? "<nil>", privacy: .public)")
+        let replaceModeTag = inserter.lastReplaceMode.isEmpty ? "" : " rmode=\(inserter.lastReplaceMode)"
+        Self.diagLogger.notice("utteranceUpdate stage=\(update.stage.rawValue, privacy: .public) id=\(String(update.utteranceId.prefix(6)), privacy: .public) textLen=\(update.text.count, privacy: .public) usedLLM=\(update.usedLLM, privacy: .public) guardrail=\(guardrailTag, privacy: .public) op=\(opKind, privacy: .public)\(replaceModeTag, privacy: .public) wrote=\(wrote, privacy: .public) trusted=\(self.accessibilityTrusted, privacy: .public) bundle=\(currentBundle ?? "<nil>", privacy: .public)")
 
         if !wrote || !inserter.isTrusted {
             errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"

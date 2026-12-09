@@ -34,6 +34,10 @@ public final class InlineUtteranceEditor {
 
     public private(set) var activeUtterance: (id: String, text: String)?
     public private(set) var lastCommitted: LastCommitted?
+    /// Exact trailing substring to be deleted by the most recent `.replace` operation returned by
+    /// `apply(...)` or `restoreLastRawASR(...)`, allowing macOS `TextInserter` to perform atomic
+    /// AX range selection + single `⌘V` instead of blasting dozens of Backspace keystrokes.
+    public private(set) var lastReplacedText: String?
 
     private var pendingDrafts: [String: String] = [:]
     private var completedIds: [String] = []
@@ -47,6 +51,7 @@ public final class InlineUtteranceEditor {
         pendingDrafts.removeAll()
         completedIds.removeAll()
         lastCommitted = nil
+        lastReplacedText = nil
     }
 
     /// Freezes any currently composing utterance (e.g., when user presses Return, Backspace,
@@ -74,6 +79,7 @@ public final class InlineUtteranceEditor {
         usedLLM: Bool,
         verifyTrailingText: (_ oldText: String) -> Bool
     ) -> InlineTextOperation? {
+        lastReplacedText = nil
         switch stage {
         case .partial:
             guard !completedIds.contains(utteranceId), !text.isEmpty else { return nil }
@@ -103,6 +109,7 @@ public final class InlineUtteranceEditor {
                 pendingDrafts.removeValue(forKey: utteranceId)
                 if text.isEmpty {
                     guard verifyTrailingText(current.text) else { return nil }
+                    lastReplacedText = current.text
                     return .replace(deleteCount: current.text.count, insertText: "")
                 }
                 if text == current.text {
@@ -116,7 +123,7 @@ public final class InlineUtteranceEditor {
                 }
                 guard verifyTrailingText(current.text) else { return nil }
                 lastCommitted = LastCommitted(rawASR: rawASR, finalText: text, usedLLM: usedLLM)
-                return Self.minimalDiff(from: current.text, to: text)
+                return recordMinimalDiff(from: current.text, to: text)
             }
 
             if let draftText = pendingDrafts.removeValue(forKey: utteranceId) {
@@ -127,7 +134,7 @@ public final class InlineUtteranceEditor {
                 }
                 guard verifyTrailingText(draftText) else { return nil }
                 lastCommitted = LastCommitted(rawASR: rawASR, finalText: text, usedLLM: usedLLM)
-                return Self.minimalDiff(from: draftText, to: text)
+                return recordMinimalDiff(from: draftText, to: text)
             }
 
             guard !text.isEmpty else { return nil }
@@ -141,13 +148,22 @@ public final class InlineUtteranceEditor {
     public func restoreLastRawASR(
         verifyTrailingText: (_ oldText: String) -> Bool
     ) -> InlineTextOperation? {
+        lastReplacedText = nil
         commitActive()
         guard let last = lastCommitted, last.usedLLM, last.rawASR != last.finalText else {
             return nil
         }
         guard verifyTrailingText(last.finalText) else { return nil }
         lastCommitted = nil
-        return Self.minimalDiff(from: last.finalText, to: last.rawASR)
+        return recordMinimalDiff(from: last.finalText, to: last.rawASR)
+    }
+
+    private func recordMinimalDiff(from oldText: String, to newText: String) -> InlineTextOperation? {
+        let op = Self.minimalDiff(from: oldText, to: newText)
+        if case .replace(let deleteCount, _) = op, deleteCount > 0 {
+            lastReplacedText = String(oldText.suffix(deleteCount))
+        }
+        return op
     }
 
     public static func minimalDiff(from oldText: String, to newText: String) -> InlineTextOperation? {
@@ -184,7 +200,7 @@ public final class InlineUtteranceEditor {
                 }
                 guard verifyTrailingText(current.text) else { return nil }
                 activeUtterance = (id: utteranceId, text: newText)
-                return Self.minimalDiff(from: current.text, to: newText)
+                return recordMinimalDiff(from: current.text, to: newText)
             } else {
                 commitActive()
             }
