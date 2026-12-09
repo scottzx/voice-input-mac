@@ -8,7 +8,9 @@ enum KeyboardDisplayMode {
 final class KeyboardViewController: UIInputViewController {
     private enum Height {
         static let voice: CGFloat = 78
-        static let typing: CGFloat = 224
+        /// Spacious full-height typing keyboard (38pt toolbar + 40pt Pinyin candidate bar + 4 full key rows)
+        /// for comfortable post-dictation text editing and refinement.
+        static let typing: CGFloat = 304
     }
 
     private let voiceBarView = VoiceBarView()
@@ -77,6 +79,7 @@ final class KeyboardViewController: UIInputViewController {
         stopFreshnessTimer()
         stopResultSyncTimer()
         stopContinuousDelete()
+        compactKeyboardView.commitPendingCompositionIfNeeded()
         inlineEditor.commitActive()
         if hasFullAccess, !isJumpingToHost, VoiceIPCStore.shared.readStatus().isSessionFresh() {
             sendCommand(.keyboardDismissed)
@@ -475,6 +478,11 @@ extension KeyboardViewController: CompactKeyboardViewDelegate {
 
     func compactKeyboardEndContinuousDelete() {
         stopContinuousDelete()
+    }
+
+    func compactKeyboardMoveCursor(by offset: Int) {
+        inlineEditor.commitActive()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
     }
 
     func compactKeyboardReturn() {

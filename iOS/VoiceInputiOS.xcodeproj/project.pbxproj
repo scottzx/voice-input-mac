@@ -22,12 +22,14 @@
 		0EFF48475A5C8D84F71284CD /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
 		AAB9B5BF5C33A394A4275E4C /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
 		F284ADBF51F6FF3C67688C2F /* InlineUtteranceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */; };
+		3E49F193399A0D0C165362C5 /* PinyinEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D0D1EFDE511A85DD338C6E6 /* PinyinEngine.swift */; };
 		2DC39115BD06EEF285172306 /* VoiceInputLiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7845F62367E16080AFF340 /* VoiceInputLiveActivityBundle.swift */; };
 		60F5FAC53904E8F1766946E5 /* VoiceInputLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6BB00082D8481341D9E530D /* VoiceInputLiveActivityWidget.swift */; };
 		E015319E4B465A4DA86AFF6F /* VoiceInputIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */; };
 		903EA82DBF55EC6074B97A0E /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */; };
 		E18402CD0CABA3DC0F48F2AC /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
 		0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA51334A50A302E676D950F1 /* Assets.xcassets */; };
+		1C7C0E6FADA45FE82FFCD4AA /* pinyin_lexicon.tsv in Resources */ = {isa = PBXBuildFile; fileRef = BC25AC51904CCBBD07674460 /* pinyin_lexicon.tsv */; };
 		E03DEFC394804DCD230D9778 /* VoiceInputShared in Frameworks */ = {isa = PBXBuildFile; productRef = 71C23A1104B5B97F414B6B35 /* VoiceInputShared */; };
 		19C4174B262F249A784B9E50 /* LocalLLMKit in Frameworks */ = {isa = PBXBuildFile; productRef = 836564ACBDD1935F3AA4C399 /* LocalLLMKit */; };
 		5F926E7FD4E423A94A026B22 /* VoiceInputKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A39E88D1AC3BAC1F80410164 /* VoiceInputKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -68,6 +70,7 @@
 
 /* Begin PBXFileReference section */
 		363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InlineUtteranceEditor.swift; path = ../Sources/VoiceInputShared/InlineUtteranceEditor.swift; sourceTree = "<group>"; };
+		1D0D1EFDE511A85DD338C6E6 /* PinyinEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PinyinEngine.swift; path = ../Sources/VoiceInputShared/PinyinEngine.swift; sourceTree = "<group>"; };
 		3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceInputIPC.swift; path = SharedIPC/VoiceInputIPC.swift; sourceTree = "<group>"; };
 		78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = SharedIPC/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YiJieTheme.swift; path = SharedIPC/YiJieTheme.swift; sourceTree = "<group>"; };
@@ -85,6 +88,7 @@
 		42F8A39F5B6759C8CDDEA691 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KeyboardViewController.swift; path = VoiceInputKeyboard/KeyboardViewController.swift; sourceTree = "<group>"; };
 		FC9FAD572B2B2EE7F81787BD /* VoiceBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceBarView.swift; path = VoiceInputKeyboard/VoiceBarView.swift; sourceTree = "<group>"; };
 		773999AA9F0EB56D4E0A7988 /* VoiceInputKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = VoiceInputKeyboard.entitlements; path = VoiceInputKeyboard/VoiceInputKeyboard.entitlements; sourceTree = "<group>"; };
+		BC25AC51904CCBBD07674460 /* pinyin_lexicon.tsv */ = {isa = PBXFileReference; lastKnownFileType = text.tab-separated-values; name = pinyin_lexicon.tsv; path = VoiceInputKeyboard/pinyin_lexicon.tsv; sourceTree = "<group>"; };
 		AAEA7E9CE45CFBCC9D2A0966 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = VoiceInputLiveActivity/Info.plist; sourceTree = "<group>"; };
 		10E3517ADF444C1606A2575A /* VoiceInputLiveActivity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = VoiceInputLiveActivity.entitlements; path = VoiceInputLiveActivity/VoiceInputLiveActivity.entitlements; sourceTree = "<group>"; };
 		1C7845F62367E16080AFF340 /* VoiceInputLiveActivityBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceInputLiveActivityBundle.swift; path = VoiceInputLiveActivity/VoiceInputLiveActivityBundle.swift; sourceTree = "<group>"; };
@@ -166,6 +170,7 @@
 				42F8A39F5B6759C8CDDEA691 /* KeyboardViewController.swift */,
 				FC9FAD572B2B2EE7F81787BD /* VoiceBarView.swift */,
 				773999AA9F0EB56D4E0A7988 /* VoiceInputKeyboard.entitlements */,
+				BC25AC51904CCBBD07674460 /* pinyin_lexicon.tsv */,
 			);
 			name = VoiceInputKeyboard;
 			sourceTree = "<group>";
@@ -299,6 +304,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1C7C0E6FADA45FE82FFCD4AA /* pinyin_lexicon.tsv in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -338,6 +344,7 @@
 				0EFF48475A5C8D84F71284CD /* VoiceInputIPC.swift in Sources */,
 				AAB9B5BF5C33A394A4275E4C /* YiJieTheme.swift in Sources */,
 				F284ADBF51F6FF3C67688C2F /* InlineUtteranceEditor.swift in Sources */,
+				3E49F193399A0D0C165362C5 /* PinyinEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
