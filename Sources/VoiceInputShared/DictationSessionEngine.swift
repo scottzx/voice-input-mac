@@ -222,7 +222,8 @@ public final class DictationSessionEngine {
             }
             let transcriber = self.transcriber
             self.transcribeQueue.async { [weak self] in
-                let preview = (try? transcriber.transcribe(pcm)) ?? ""
+                let normalized = AudioGainNormalizer.normalizeForASR(pcm)
+                let preview = (try? transcriber.transcribe(normalized)) ?? ""
                 Task { @MainActor in
                     guard let self else { return }
                     self.partialPreviewInFlight = false
@@ -254,9 +255,10 @@ public final class DictationSessionEngine {
         let transcriber = self.transcriber
 
         transcribeQueue.async { [weak self] in
+            let normalized = AudioGainNormalizer.normalizeForASR(pcm)
             let result: Result<String, Error>
             do {
-                result = .success(try transcriber.transcribe(pcm))
+                result = .success(try transcriber.transcribe(normalized))
             } catch {
                 result = .failure(error)
             }

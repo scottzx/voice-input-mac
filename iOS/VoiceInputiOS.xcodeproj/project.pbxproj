@@ -28,6 +28,7 @@
 		903EA82DBF55EC6074B97A0E /* VoiceLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */; };
 		E18402CD0CABA3DC0F48F2AC /* YiJieTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */; };
 		0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA51334A50A302E676D950F1 /* Assets.xcassets */; };
+		1F7342BF69550D71F759FA13 /* SileroVAD.mlmodelc in Resources */ = {isa = PBXBuildFile; fileRef = 7C3DD4C9EF1754B6E9CFDFDD /* SileroVAD.mlmodelc */; };
 		E03DEFC394804DCD230D9778 /* VoiceInputShared in Frameworks */ = {isa = PBXBuildFile; productRef = 71C23A1104B5B97F414B6B35 /* VoiceInputShared */; };
 		19C4174B262F249A784B9E50 /* LocalLLMKit in Frameworks */ = {isa = PBXBuildFile; productRef = 836564ACBDD1935F3AA4C399 /* LocalLLMKit */; };
 		5F926E7FD4E423A94A026B22 /* VoiceInputKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A39E88D1AC3BAC1F80410164 /* VoiceInputKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -68,6 +69,7 @@
 
 /* Begin PBXFileReference section */
 		363EEF6C843EB0DD6F6A3EC5 /* InlineUtteranceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InlineUtteranceEditor.swift; path = ../Sources/VoiceInputShared/InlineUtteranceEditor.swift; sourceTree = "<group>"; };
+		7C3DD4C9EF1754B6E9CFDFDD /* SileroVAD.mlmodelc */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SileroVAD.mlmodelc; path = ../Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc; sourceTree = "<group>"; };
 		3478CCB33666F2675277D8EA /* VoiceInputIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceInputIPC.swift; path = SharedIPC/VoiceInputIPC.swift; sourceTree = "<group>"; };
 		78208065E216A19D10649A82 /* VoiceLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceLiveActivityAttributes.swift; path = SharedIPC/VoiceLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		E7B3887E7682D263BBD5B9E9 /* YiJieTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YiJieTheme.swift; path = SharedIPC/YiJieTheme.swift; sourceTree = "<group>"; };
@@ -292,6 +294,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0D59BE86106805E3E2B082CA /* Assets.xcassets in Resources */,
+				1F7342BF69550D71F759FA13 /* SileroVAD.mlmodelc in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -86,6 +86,12 @@ def generate() -> None:
         assets_bfid = make_id(f"bf:App:Resources:{app_assets_rel}")
         app_asset_catalogs.append((assets_bfid, assets_fid, "Assets.xcassets"))
 
+    silero_rel = "../Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc"
+    if (IOS_DIR / silero_rel).exists():
+        silero_fid = add_file(silero_rel, "folder")
+        silero_bfid = make_id(f"bf:App:Resources:{silero_rel}")
+        app_asset_catalogs.append((silero_bfid, silero_fid, "SileroVAD.mlmodelc"))
+
     # Product file references
     app_prod_id = make_id("product:VoiceInputiOS.app")
     kb_prod_id = make_id("product:VoiceInputKeyboard.appex")

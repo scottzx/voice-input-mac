@@ -38,7 +38,7 @@ final class AppState: ObservableObject {
     @Published var backendName = ""
     @Published var micGranted = false
     @Published var accessibilityTrusted = false
-    @Published var sensitivity: Double = 0.55
+    @Published var sensitivity: Double = 0.78
     @Published var level: Float = 0
     @Published var inputDevices: [AudioInputDevice] = []
     @Published var selectedInputUID = ""
@@ -133,9 +133,14 @@ final class AppState: ObservableObject {
     private static let customModelKey = "customModelPath"
     private static let inputUIDKey = "inputDeviceUID"
     private static let polisherKey = "polisherConfig"
+    private static let sensitivityKey = "vadSensitivity"
     private static let missingInputGrace: TimeInterval = 2.0
     private static let uncommittedVoiceGrace: TimeInterval = 0.45
     private static let bridgeIdleTimeout: TimeInterval = 35.0
+
+    var vadBackendName: String {
+        pipeline.vadBackendName
+    }
 
     var isArmed: Bool {
         switch phase {
@@ -196,7 +201,11 @@ final class AppState: ObservableObject {
         }
         screenshots.bootstrap()
         refreshPermissions()
+        if let savedSens = UserDefaults.standard.object(forKey: Self.sensitivityKey) as? Double {
+            sensitivity = min(1, max(0, savedSens))
+        }
         pipeline.setSensitivity(Float(sensitivity))
+        Self.diagLogger.notice("bootstrap vad=\(self.pipeline.vadBackendName, privacy: .public) sensitivity=\(self.sensitivity, format: .fixed(precision: 2), privacy: .public)")
         locateModel()
         refreshLocalLLMResources()
         refreshCorrectionStats()
@@ -804,6 +813,7 @@ final class AppState: ObservableObject {
 
     func setSensitivity(_ value: Double) {
         sensitivity = min(1, max(0, value))
+        UserDefaults.standard.set(sensitivity, forKey: Self.sensitivityKey)
         pipeline.setSensitivity(Float(sensitivity))
     }
 
@@ -1204,10 +1214,10 @@ final class AppState: ObservableObject {
                 case .speechEnd(let pcm): return "speechEnd(\(pcm.count))"
                 }
             }.joined(separator: ",")
-            Self.diagLogger.notice("vadEvents=[\(desc, privacy: .public)] rms=\(snapshot.rms, format: .fixed(precision: 4), privacy: .public) floor=\(snapshot.noiseFloor, format: .fixed(precision: 4), privacy: .public) startG=\(snapshot.startGate, format: .fixed(precision: 4), privacy: .public) endG=\(snapshot.endGate, format: .fixed(precision: 4), privacy: .public) phase=\(self.phase.rawValue, privacy: .public)")
+            Self.diagLogger.notice("vadEvents=[\(desc, privacy: .public)] prob=\(snapshot.speechProbability, format: .fixed(precision: 2), privacy: .public) rms=\(snapshot.rms, format: .fixed(precision: 4), privacy: .public) startG=\(snapshot.startGate, format: .fixed(precision: 4), privacy: .public) endG=\(snapshot.endGate, format: .fixed(precision: 4), privacy: .public) phase=\(self.phase.rawValue, privacy: .public)")
         } else if now.timeIntervalSince(lastAudioHeartbeatAt) >= 2.5 {
             lastAudioHeartbeatAt = now
-            Self.diagLogger.debug("heartbeat phase=\(self.phase.rawValue, privacy: .public) inSpeech=\(snapshot.inSpeech, privacy: .public) likely=\(snapshot.voiceLikely, privacy: .public) rms=\(snapshot.rms, format: .fixed(precision: 4), privacy: .public) floor=\(snapshot.noiseFloor, format: .fixed(precision: 4), privacy: .public) startG=\(snapshot.startGate, format: .fixed(precision: 4), privacy: .public) endG=\(snapshot.endGate, format: .fixed(precision: 4), privacy: .public) pending=\(self.dictationEngine.pendingUtterances, privacy: .public) engineRunning=\(self.capture.isRunning, privacy: .public) bufs=\(self.capture.deliveredBufferCount, privacy: .public)")
+            Self.diagLogger.debug("heartbeat phase=\(self.phase.rawValue, privacy: .public) inSpeech=\(snapshot.inSpeech, privacy: .public) likely=\(snapshot.voiceLikely, privacy: .public) prob=\(snapshot.speechProbability, format: .fixed(precision: 2), privacy: .public) rms=\(snapshot.rms, format: .fixed(precision: 4), privacy: .public) startG=\(snapshot.startGate, format: .fixed(precision: 4), privacy: .public) endG=\(snapshot.endGate, format: .fixed(precision: 4), privacy: .public) pending=\(self.dictationEngine.pendingUtterances, privacy: .public) engineRunning=\(self.capture.isRunning, privacy: .public) bufs=\(self.capture.deliveredBufferCount, privacy: .public)")
         }
         let voiceActive = snapshot.inSpeech || snapshot.voiceLikely
         speaking = voiceActive

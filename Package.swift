@@ -40,7 +40,13 @@ let package = Package(
                 .product(name: "ModelHubKit", package: "ModelHubKit"),
                 "LocalLLMKit",
             ],
-            path: "Sources/VoiceInputShared"
+            path: "Sources/VoiceInputShared",
+            resources: [
+                .copy("Resources/SileroVAD.mlmodelc"),
+            ],
+            linkerSettings: [
+                .linkedFramework("CoreML"),
+            ]
         ),
         .target(
             name: "VoiceInputCore",

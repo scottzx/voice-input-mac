@@ -61,6 +61,30 @@ enum VADPausePreset: String, CaseIterable, Identifiable {
     }
 }
 
+enum VADSensitivityPreset: String, CaseIterable, Identifiable {
+    case whisper
+    case balanced
+    case noisy
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .whisper: return "气口轻声（推荐）"
+        case .balanced: return "标准"
+        case .noisy: return "嘈杂防误触"
+        }
+    }
+
+    var sensitivityValue: Float {
+        switch self {
+        case .whisper: return 0.82
+        case .balanced: return 0.58
+        case .noisy: return 0.35
+        }
+    }
+}
+
 enum BackgroundIdleTimeout: Int, CaseIterable, Identifiable {
     case threeMinutes = 180
     case fiveMinutes = 300
@@ -95,6 +119,7 @@ final class IOSVoiceController: ObservableObject {
         static let builtInHotwordCategories = "ios.builtInHotwordCategories"
         static let history = "ios.voiceHistory"
         static let vadPreset = "ios.vadPreset"
+        static let vadSensitivity = "ios.vadSensitivity"
         static let idleTimeout = "ios.backgroundIdleTimeout"
     }
 
@@ -117,7 +142,17 @@ final class IOSVoiceController: ObservableObject {
         didSet {
             VoiceInputAppGroup.sharedDefaults.set(vadPreset.rawValue, forKey: DefaultsKey.vadPreset)
             pipeline.updateConfig(vadPreset.makeVADConfig())
+            pipeline.setSensitivity(vadSensitivity.sensitivityValue)
         }
+    }
+    @Published var vadSensitivity: VADSensitivityPreset {
+        didSet {
+            VoiceInputAppGroup.sharedDefaults.set(vadSensitivity.rawValue, forKey: DefaultsKey.vadSensitivity)
+            pipeline.setSensitivity(vadSensitivity.sensitivityValue)
+        }
+    }
+    var vadBackendName: String {
+        pipeline.vadBackendName
     }
     @Published var backgroundIdleTimeout: BackgroundIdleTimeout {
         didSet {
@@ -183,12 +218,15 @@ final class IOSVoiceController: ObservableObject {
         }
         let initialPreset = defaults.string(forKey: DefaultsKey.vadPreset)
             .flatMap(VADPausePreset.init(rawValue:)) ?? .balanced
+        let initialSensitivity = defaults.string(forKey: DefaultsKey.vadSensitivity)
+            .flatMap(VADSensitivityPreset.init(rawValue:)) ?? .whisper
         let storedIdleRaw = defaults.integer(forKey: DefaultsKey.idleTimeout)
         let initialIdleTimeout = BackgroundIdleTimeout(rawValue: storedIdleRaw) ?? .fiveMinutes
         polishEnabled = initialPolishEnabled
         hotwordsText = initialHotwords
         enabledBuiltInHotwordCategories = initialCategories
         vadPreset = initialPreset
+        vadSensitivity = initialSensitivity
         backgroundIdleTimeout = initialIdleTimeout
         audioCapture.idleTimeout = initialIdleTimeout.seconds
         if let data = defaults.data(forKey: DefaultsKey.history),
@@ -211,9 +249,10 @@ final class IOSVoiceController: ObservableObject {
             polisher: initialPolisher
         )
 
-        // Balanced VAD defaults aligned with macOS so natural conversational breaths stay
-        // in complete sentences instead of fragmenting into 1-2s pieces.
+        // Neural Silero VAD v6 + balanced pause timing so soft/whisper speech triggers immediately
+        // while natural breaths stay inside complete sentences.
         pipeline.updateConfig(initialPreset.makeVADConfig())
+        pipeline.setSensitivity(initialSensitivity.sensitivityValue)
 
         wireDictationEngine()
 

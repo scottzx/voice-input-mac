@@ -37,16 +37,27 @@ struct SettingsView: View {
                 .pickerStyle(.radioGroup)
                 Text("单击听写热键切换开关，长按按住说话。单击或双击右 ⌥ 整理选中文字。已内置组合键拦截：按住 Command 时按 C、V 等组合键绝对不会误触发录音。")
                     .foregroundStyle(.secondary)
+                LabeledContent("人声检测", value: state.vadBackendName)
+                    .font(.caption)
                 Slider(value: Binding(
                     get: { state.sensitivity },
                     set: { state.setSensitivity($0) }
                 ), in: 0...1) {
-                    Text("VAD 灵敏度")
+                    Text("收音灵敏度")
                 } minimumValueLabel: {
-                    Text("迟钝")
+                    Text("防误触")
                 } maximumValueLabel: {
-                    Text("灵敏")
+                    Text("气口轻声")
                 }
+                HStack(spacing: 8) {
+                    Button("嘈杂防误触") { state.setSensitivity(0.35) }
+                    Button("标准") { state.setSensitivity(0.60) }
+                    Button("气口轻声（推荐）") { state.setSensitivity(0.82) }
+                }
+                .controlSize(.small)
+                Text("已内置 Silero 神经人声检测 + 气声自动增益：贴麦轻声/气口说话即可触发，同时自动过滤风扇与键盘敲击声。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             ScreenshotSettingsSection(model: state.screenshots)
             Section("整理") {
