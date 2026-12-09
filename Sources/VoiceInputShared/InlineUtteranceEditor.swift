@@ -81,6 +81,17 @@ public final class InlineUtteranceEditor {
 
         case .draft:
             guard !completedIds.contains(utteranceId), !text.isEmpty else { return nil }
+            // `.draft` is only emitted right before LLM polish (`.final`). If partial streaming
+            // already inserted text and `.draft` requires a large backward rewrite (> 4 deletes),
+            // defer the destructive replace to `.final` so we perform one clean rewrite instead of
+            // two back-to-back multi-backspace waves.
+            if let current = activeUtterance, current.id == utteranceId, !text.hasPrefix(current.text) {
+                if case .replace(let deleteCount, _) = Self.minimalDiff(from: current.text, to: text),
+                   deleteCount > 4 {
+                    lastCommitted = LastCommitted(rawASR: rawASR, finalText: current.text, usedLLM: false)
+                    return nil
+                }
+            }
             let op = applyInline(text, utteranceId: utteranceId, verifyTrailingText: verifyTrailingText)
             lastCommitted = LastCommitted(rawASR: rawASR, finalText: text, usedLLM: false)
             return op

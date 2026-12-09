@@ -9,8 +9,53 @@ public final class TextInserter {
     private var savedPasteboardItems: [NSPasteboardItem]?
     private var lastPasteChangeCount: Int?
     private var restoreWorkItem: DispatchWorkItem?
+    private var opQueue: [InlineTextOperation] = []
+    private var isProcessingOp = false
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    private let pasteSettleSeconds: TimeInterval
+    private let backspaceSettleProvider: (Int) -> TimeInterval
+    private let deleteExecutor: ((Int) -> Bool)?
+    private let insertExecutor: ((String) -> Bool)?
 
-    public init() {}
+    public init() {
+        self.pasteSettleSeconds = 0.075
+        self.backspaceSettleProvider = Self.backspaceSettleDelay(for:)
+        self.deleteExecutor = nil
+        self.insertExecutor = nil
+    }
+
+    init(
+        pasteSettleSeconds: TimeInterval,
+        backspaceSettleProvider: @escaping (Int) -> TimeInterval,
+        deleteExecutor: @escaping (Int) -> Bool,
+        insertExecutor: @escaping (String) -> Bool
+    ) {
+        self.pasteSettleSeconds = pasteSettleSeconds
+        self.backspaceSettleProvider = backspaceSettleProvider
+        self.deleteExecutor = deleteExecutor
+        self.insertExecutor = insertExecutor
+    }
+
+    public static func backspaceSettleDelay(for deleteCount: Int) -> TimeInterval {
+        guard deleteCount > 0 else { return 0 }
+        // Scale settle delay with backspace count so Chromium/Electron editors finish processing
+        // all synthetic Backspace events before ⌘V pastes replacement text.
+        return min(0.24, max(0.06, Double(deleteCount) * 0.003 + 0.04))
+    }
+
+    public var hasPendingOperations: Bool {
+        isProcessingOp || !opQueue.isEmpty
+    }
+
+    /// Suspends on the main actor until all queued inline insert/replace operations have finished
+    /// posting and settled in the target editor.
+    @MainActor
+    public func waitUntilIdle() async {
+        guard hasPendingOperations else { return }
+        await withCheckedContinuation { continuation in
+            idleWaiters.append(continuation)
+        }
+    }
 
     public var isTrusted: Bool {
         AXIsProcessTrusted()
@@ -54,20 +99,79 @@ public final class TextInserter {
         return true
     }
 
-    /// Executes a shared `InlineTextOperation` (pure forward append or minimal-diff replace).
+    /// Executes a shared `InlineTextOperation` in strict FIFO order so a subsequent utterance's
+    /// insert/replace can never overtake an earlier replace's delayed paste or clobber the clipboard.
     @discardableResult
     public func apply(_ operation: InlineTextOperation) -> Bool {
+        if deleteExecutor == nil && insertExecutor == nil && !isTrusted {
+            return false
+        }
+        opQueue.append(operation)
+        if !isProcessingOp {
+            drainOperationQueue()
+        }
+        return true
+    }
+
+    private func drainOperationQueue() {
+        guard !opQueue.isEmpty else {
+            isProcessingOp = false
+            let waiters = idleWaiters
+            idleWaiters.removeAll(keepingCapacity: true)
+            for waiter in waiters {
+                waiter.resume()
+            }
+            return
+        }
+        isProcessingOp = true
+        let operation = opQueue.removeFirst()
+
+        let runDelete: (Int) -> Bool = { [weak self] count in
+            guard let self else { return false }
+            if let custom = self.deleteExecutor { return custom(count) }
+            return self.deleteBackward(count: count)
+        }
+        let runInsert: (String) -> Bool = { [weak self] text in
+            guard let self else { return false }
+            if let custom = self.insertExecutor { return custom(text) }
+            return self.insert(text)
+        }
+
         switch operation {
         case .insert(let text):
-            return insert(text)
-        case .replace(let deleteCount, let insertText):
-            guard deleteBackward(count: deleteCount) else { return false }
-            guard !insertText.isEmpty else { return true }
-            // Give the target app ~25ms to process synthetic backspaces before pasting replacement.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
-                _ = self?.insert(insertText)
+            guard !text.isEmpty else {
+                drainOperationQueue()
+                return
             }
-            return true
+            _ = runInsert(text)
+            scheduleNextOp(after: pasteSettleSeconds)
+
+        case .replace(let deleteCount, let insertText):
+            if deleteCount > 0 {
+                _ = runDelete(deleteCount)
+            }
+            let bsDelay = backspaceSettleProvider(deleteCount)
+            if insertText.isEmpty {
+                scheduleNextOp(after: bsDelay)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + bsDelay) { [weak self] in
+                    guard let self else { return }
+                    _ = runInsert(insertText)
+                    self.scheduleNextOp(after: self.pasteSettleSeconds)
+                }
+            }
+        }
+    }
+
+    private func scheduleNextOp(after delay: TimeInterval) {
+        if delay <= 0 {
+            DispatchQueue.main.async { [weak self] in
+                self?.drainOperationQueue()
+            }
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.drainOperationQueue()
+            }
         }
     }
 

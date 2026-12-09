@@ -5,6 +5,7 @@ public enum PolishGuardrailRejection: Error, Equatable, Sendable {
     case lengthOutOfRange(ratio: Double)
     case missingNumbers([String])
     case answeredQuestion
+    case droppedContent(segment: String, recall: Double)
 }
 
 /// Fast, deterministic post-polish checks that reject hallucinated, truncated,
@@ -62,7 +63,81 @@ public enum PolishGuardrails {
             }
         }
 
+        // 4. Content & clause preservation guard: reject outputs where a small local LLM
+        //    silently drops an entire sentence/clause (e.g. drops the first 20-char sentence
+        //    and keeps only the second sentence while still passing the coarse length ratio).
+        if let drop = detectDroppedContent(input: trimmedIn, output: trimmedOut) {
+            return .failure(drop)
+        }
+
         return .success(trimmedOut)
+    }
+
+    private static let oralFillerChars: Set<Character> = [
+        "嗯", "啊", "呃", "哦", "唉", "哎", "呢", "吧", "嘛", "呀", "喔", "噢",
+    ]
+    private static let clauseBoundaryChars = CharacterSet(charactersIn: "。！？!?\n")
+
+    private static func detectDroppedContent(input: String, output: String) -> PolishGuardrailRejection? {
+        let outCore = coreCharacters(of: output)
+        let inCore = coreCharacters(of: input)
+        guard inCore.count >= 18 else { return nil }
+
+        // 4a. Multi-sentence check: every major sentence (>= 8 core chars) must retain >= 35%
+        //     ordered character recall in the polished output.
+        let clauses = input
+            .components(separatedBy: clauseBoundaryChars)
+            .map { coreCharacters(of: $0) }
+            .filter { $0.count >= 8 }
+        if clauses.count >= 2 {
+            for (idx, clause) in clauses.enumerated() {
+                let recall = orderedRecall(of: clause, in: outCore)
+                if recall < 0.35 {
+                    return .droppedContent(segment: "clause\(idx + 1)", recall: recall)
+                }
+            }
+        }
+
+        // 4b. Head & tail slice check (covers unpunctuated fast speech with 2+ spoken clauses):
+        //     both the first 35% and last 35% of content chars must retain >= 35% ordered recall.
+        let sliceLen = max(6, Int(Double(inCore.count) * 0.35))
+        let head = Array(inCore.prefix(sliceLen))
+        let headRecall = orderedRecall(of: head, in: outCore)
+        if headRecall < 0.35 {
+            return .droppedContent(segment: "head", recall: headRecall)
+        }
+        let tail = Array(inCore.suffix(sliceLen))
+        let tailRecall = orderedRecall(of: tail, in: outCore)
+        if tailRecall < 0.35 {
+            return .droppedContent(segment: "tail", recall: tailRecall)
+        }
+        return nil
+    }
+
+    private static func coreCharacters(of text: String) -> [Character] {
+        text.lowercased().filter { ch in
+            guard !oralFillerChars.contains(ch) else { return false }
+            return ch.isLetter || ch.isNumber
+        }
+    }
+
+    private static func orderedRecall(of segment: [Character], in target: [Character]) -> Double {
+        guard !segment.isEmpty else { return 1.0 }
+        guard !target.isEmpty else { return 0.0 }
+        var prev = [Int](repeating: 0, count: target.count + 1)
+        var curr = [Int](repeating: 0, count: target.count + 1)
+        for ch in segment {
+            for j in 0..<target.count {
+                if ch == target[j] {
+                    curr[j + 1] = prev[j] + 1
+                } else {
+                    curr[j + 1] = max(curr[j], prev[j + 1])
+                }
+            }
+            swap(&prev, &curr)
+            for j in 0...target.count { curr[j] = 0 }
+        }
+        return Double(prev[target.count]) / Double(segment.count)
     }
 
     static func extractNumbers(_ text: String) -> [String] {

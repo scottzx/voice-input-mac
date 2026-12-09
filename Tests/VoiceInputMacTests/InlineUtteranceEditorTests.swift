@@ -82,4 +82,30 @@ final class InlineUtteranceEditorTests: XCTestCase {
         apply(editor.apply(utteranceId: "u2", stage: .final, rawASR: "第二句", text: "第二句。", usedLLM: true) { buffer.hasSuffix($0) })
         XCTAssertEqual(buffer, "嗯第一句第二句。")
     }
+
+    func testDraftDefersLargeBackwardRewriteUntilFinal() {
+        let editor = InlineUtteranceEditor()
+        var buffer = ""
+        func apply(_ op: InlineTextOperation?) {
+            guard let op else { return }
+            switch op {
+            case .insert(let s): buffer += s
+            case .replace(let d, let s): buffer.removeLast(d); buffer += s
+            }
+        }
+
+        // Partial streams 15 characters cleanly forward
+        apply(editor.apply(utteranceId: "u1", stage: .partial, rawASR: "就是如果说话够快识别到一些以后", text: "就是如果说话够快识别到一些以后", usedLLM: false) { buffer.hasSuffix($0) })
+        XCTAssertEqual(buffer, "就是如果说话够快识别到一些以后")
+
+        // Draft shifts character #2 (would require 13 backspaces right before LLM polish) -> deferred!
+        let draftOp = editor.apply(utteranceId: "u1", stage: .draft, rawASR: "就是我如果说话够快识别到一些以后", text: "就是我如果说话够快识别到一些以后", usedLLM: false) { buffer.hasSuffix($0) }
+        XCTAssertNil(draftOp, "Large backward rewrite on .draft should be deferred to .final")
+        XCTAssertEqual(buffer, "就是如果说话够快识别到一些以后")
+
+        // Final applies ONE single clean diff against the actual buffer content
+        let finalOp = editor.apply(utteranceId: "u1", stage: .final, rawASR: "就是我如果说话够快识别到一些以后", text: "就是我如果说话够快，识别到一些以后。", usedLLM: true) { buffer.hasSuffix($0) }
+        apply(finalOp)
+        XCTAssertEqual(buffer, "就是我如果说话够快，识别到一些以后。")
+    }
 }

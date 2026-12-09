@@ -1,5 +1,6 @@
 import XCTest
 @testable import VoiceInputCore
+@testable import VoiceInputShared
 
 final class TextInserterTests: XCTestCase {
     func testUnsupportedAXUsesClipboardForWebEditor() {
@@ -58,5 +59,32 @@ final class TextInserterTests: XCTestCase {
             XCTFail("空文本无需粘贴")
             return false
         }))
+    }
+
+    @MainActor
+    func testApplySerializesReplaceBeforeSubsequentInsertAndWaitUntilIdle() async {
+        var events: [String] = []
+        let inserter = TextInserter(
+            pasteSettleSeconds: 0.015,
+            backspaceSettleProvider: { _ in 0.025 },
+            deleteExecutor: { count in
+                events.append("del:\(count)")
+                return true
+            },
+            insertExecutor: { text in
+                events.append("ins:\(text)")
+                return true
+            }
+        )
+
+        // Simulate utterance 1 `.final` replacing 20 chars immediately followed by utterance 2 `.draft` inserting.
+        XCTAssertTrue(inserter.apply(.replace(deleteCount: 20, insertText: "第一句润色")))
+        XCTAssertTrue(inserter.apply(.insert("第二句草稿")))
+        XCTAssertTrue(inserter.hasPendingOperations)
+
+        await inserter.waitUntilIdle()
+
+        XCTAssertFalse(inserter.hasPendingOperations)
+        XCTAssertEqual(events, ["del:20", "ins:第一句润色", "ins:第二句草稿"])
     }
 }
