@@ -101,7 +101,12 @@ private struct VoiceLiveActivityLockView: View {
                 .overlay(Capsule().strokeBorder(YiJieTheme.goldLineDark, lineWidth: 1))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        // 锁屏条故意保持深墨绿品牌底，不跟随浅色壁纸；onDark* 在墨绿上对比足够。
+        // 背景出血并忽略外层安全区，避免 96pt 高度里把电平条裁出去。
+        .background(YiJieTheme.emeraldDeep.ignoresSafeArea())
+        .ignoresSafeArea()
     }
 }
 

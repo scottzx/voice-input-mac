@@ -100,7 +100,7 @@ struct ContentView: View {
                 controller.addHotwordRule(wrong: wrong, correct: correct)
                 showToast("已加入热词：\(wrong) → \(correct)")
             }
-            .presentationDetents([.height(340), .medium])
+            .presentationDetents(draft.sampleText.isEmpty ? [.height(340), .medium] : [.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(YiJieTheme.canvas)
         }
@@ -139,6 +139,8 @@ private struct VoiceHomeTab: View {
             .navigationTitle("语音输入")
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .yiJieFloatingTabMargin()
+            .yiJieNavigationBarBackground()
             .background(YiJieTheme.canvas)
         }
     }
@@ -290,6 +292,8 @@ private struct VoiceHomeTab: View {
                             Text(controller.trialFinalText)
                                 .font(.body)
                                 .foregroundStyle(YiJieTheme.textPrimary)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
                     }
@@ -301,6 +305,8 @@ private struct VoiceHomeTab: View {
                             Text(controller.trialRawText)
                                 .font(.subheadline)
                                 .foregroundStyle(YiJieTheme.textBody)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
                         .padding(10)
@@ -475,6 +481,8 @@ private struct ProofreadTab: View {
             .navigationTitle("记录与校对")
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .yiJieFloatingTabMargin()
+            .yiJieNavigationBarBackground()
             .background(YiJieTheme.canvas)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -587,20 +595,31 @@ private struct SettingsTab: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                ModelsSectionView(
-                    modelManager: controller.modelManager,
-                    showLLMImporter: $showLLMImporter,
-                    alertMessage: $alertMessage
-                )
-                hotwordsSection
-                keyboardSection
-                diagnosticsSection
+            ScrollViewReader { proxy in
+                List {
+                    ModelsSectionView(
+                        modelManager: controller.modelManager,
+                        showLLMImporter: $showLLMImporter,
+                        alertMessage: $alertMessage,
+                        onAdvancedOpened: {
+                            DispatchQueue.main.async {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    proxy.scrollTo("llm-url", anchor: .center)
+                                }
+                            }
+                        }
+                    )
+                    hotwordsSection
+                    keyboardSection
+                    diagnosticsSection
+                }
+                .navigationTitle("设置与模型")
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .yiJieFloatingTabMargin()
+                .yiJieNavigationBarBackground()
+                .background(YiJieTheme.canvas)
             }
-            .navigationTitle("设置与模型")
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YiJieTheme.canvas)
         }
     }
 
@@ -769,6 +788,9 @@ private struct ModelsSectionView: View {
     @ObservedObject var modelManager: IOSModelManager
     @Binding var showLLMImporter: Bool
     @Binding var alertMessage: String?
+    var onAdvancedOpened: () -> Void = {}
+    @State private var showAdvanced = false
+    @State private var didAutoScrollAdvanced = false
 
     var body: some View {
         Section {
@@ -815,10 +837,11 @@ private struct ModelsSectionView: View {
                 .listRowSeparatorTint(YiJieTheme.hairline)
             }
 
-            DisclosureGroup("高级：自定义润色模型源 / 本地导入") {
+            DisclosureGroup("高级：自定义润色模型源 / 本地导入", isExpanded: $showAdvanced) {
                 TextField("Qwen3 下载 URL", text: $modelManager.llmDownloadURLString, axis: .vertical)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .id("llm-url")
                 TextField("SHA256（可选）", text: $modelManager.llmExpectedSHA256)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -828,6 +851,14 @@ private struct ModelsSectionView: View {
                 .foregroundStyle(YiJieTheme.accent)
                 Button("从「文件」导入本地 GGUF") { showLLMImporter = true }
                     .foregroundStyle(YiJieTheme.accent)
+            }
+            .onChange(of: showAdvanced) { open in
+                if open { onAdvancedOpened() }
+            }
+            .onAppear {
+                guard showAdvanced, !didAutoScrollAdvanced else { return }
+                didAutoScrollAdvanced = true
+                onAdvancedOpened()
             }
             .foregroundStyle(YiJieTheme.textPrimary)
             .listRowBackground(YiJieTheme.surface)
@@ -1047,11 +1078,19 @@ private struct AddHotwordSheet: View {
                     }
                 }
                 Section {
-                    TextField("听错的词（例如：m克、灵动导）", text: $wrongText)
+                    TextField(
+                        "",
+                        text: $wrongText,
+                        prompt: Text("听错的词（例如：m克、灵动导）").foregroundColor(YiJieTheme.textMuted)
+                    )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .listRowBackground(YiJieTheme.surface)
-                    TextField("正确写法（例如：Mac、灵动岛）", text: $correctText)
+                    TextField(
+                        "",
+                        text: $correctText,
+                        prompt: Text("正确写法（例如：Mac、灵动岛）").foregroundColor(YiJieTheme.textMuted)
+                    )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .listRowBackground(YiJieTheme.surface)
@@ -1083,5 +1122,24 @@ private struct AddHotwordSheet: View {
                 }
             }
         }
+    }
+}
+
+private extension View {
+    /// Floating tab clearance. `contentMargins` is iOS 17+; iOS 16 uses a clear bottom inset.
+    @ViewBuilder
+    func yiJieFloatingTabMargin() -> some View {
+        if #available(iOS 17.0, *) {
+            contentMargins(.bottom, 88, for: .scrollContent)
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 88)
+            }
+        }
+    }
+
+    func yiJieNavigationBarBackground() -> some View {
+        toolbarBackground(YiJieTheme.canvas, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
     }
 }

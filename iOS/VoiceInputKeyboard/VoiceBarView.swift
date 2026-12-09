@@ -33,6 +33,7 @@ final class VoiceBarView: UIView {
     private var polishEnabled = true
     private var isRecording = false
     private var isSleeping = false
+    private var accessHintVisible = false
     private var pulseLayer: CALayer?
     private var barHeightConstraints: [NSLayoutConstraint] = []
 
@@ -56,11 +57,13 @@ final class VoiceBarView: UIView {
         typingButton.setImage(UIImage(systemName: "keyboard"), for: .normal)
         typingButton.tintColor = YiJieTheme.textPrimaryUI
         typingButton.addTarget(self, action: #selector(tapTyping), for: .touchUpInside)
+        pinIconHitTarget(typingButton)
 
         globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
         globeButton.tintColor = YiJieTheme.textPrimaryUI
         globeButton.addTarget(self, action: #selector(tapGlobe), for: .touchUpInside)
         globeButton.isHidden = true
+        pinIconHitTarget(globeButton)
 
         dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
         dictationButton.layer.cornerRadius = 22
@@ -72,7 +75,7 @@ final class VoiceBarView: UIView {
         statusLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         statusLabel.textColor = YiJieTheme.textPrimaryUI
         statusLabel.text = "轻点说话"
-        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.lineBreakMode = .byTruncatingHead
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         levelStack.axis = .horizontal
@@ -95,8 +98,8 @@ final class VoiceBarView: UIView {
         micIconView.tintColor = YiJieTheme.accentUI
         micIconView.setContentHuggingPriority(.required, for: .horizontal)
         micIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        levelStack.setContentHuggingPriority(.required, for: .horizontal)
-        levelStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        levelStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        levelStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let centerStack = UIStackView(arrangedSubviews: [micIconView, statusLabel, levelStack])
         centerStack.axis = .horizontal
@@ -124,6 +127,7 @@ final class VoiceBarView: UIView {
         deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
         deleteButton.tintColor = YiJieTheme.textPrimaryUI
         deleteButton.addTarget(self, action: #selector(tapDelete), for: .touchUpInside)
+        pinIconHitTarget(deleteButton)
         let deleteLongPress = UILongPressGestureRecognizer(target: self, action: #selector(deleteLongPress(_:)))
         deleteLongPress.minimumPressDuration = 0.35
         deleteButton.addGestureRecognizer(deleteLongPress)
@@ -135,6 +139,7 @@ final class VoiceBarView: UIView {
         returnButton.setImage(UIImage(systemName: "return"), for: .normal)
         returnButton.tintColor = YiJieTheme.textPrimaryUI
         returnButton.addTarget(self, action: #selector(tapReturn), for: .touchUpInside)
+        pinIconHitTarget(returnButton)
 
         accessBanner.font = .systemFont(ofSize: 11, weight: .medium)
         accessBanner.textColor = YiJieTheme.textMutedUI
@@ -195,15 +200,18 @@ final class VoiceBarView: UIView {
 
     func setShowsGlobe(_ shows: Bool) {
         globeButton.isHidden = !shows
+        refreshLevelVisibility()
     }
 
-    func setFullAccessHintVisible(_ visible: Bool, onVoiceBar: Bool) {
-        accessBanner.isHidden = !visible
-        accessBanner.text = visible
-            ? (onVoiceBar
-                ? "开启完全访问以启用后台语音与润色"
-                : "开启「允许完全访问」后可使用语音润色")
-            : nil
+    func setFullAccessHintVisible(_ visible: Bool, onVoiceBar _: Bool) {
+        accessHintVisible = visible
+        accessBanner.isHidden = true
+        accessBanner.text = nil
+        if visible {
+            statusLabel.text = "需开启完全访问"
+            statusLabel.textColor = YiJieTheme.textPrimaryUI
+            levelStack.isHidden = true
+        }
     }
 
     func apply(status: VoiceIPCStatusSnapshot) {
@@ -223,11 +231,11 @@ final class VoiceBarView: UIView {
             dictationButton.layer.borderWidth = 1
             dictationButton.layer.borderColor = YiJieTheme.keyboardSleepingPillBorderUI.cgColor
             updateAudioLevel(0)
+            applyAccessHintIfNeeded()
             return
         }
 
         isSleeping = false
-        levelStack.isHidden = false
         statusLabel.text = status.statusText.isEmpty ? status.state.shortLabel : status.statusText
         let recording = status.state == .listening || status.state == .capturing
         statusLabel.textColor = recording ? YiJieTheme.keyboardRecordingPillTextUI : YiJieTheme.textPrimaryUI
@@ -240,10 +248,39 @@ final class VoiceBarView: UIView {
             dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
         }
         updateAudioLevel(status.audioLevel)
+        refreshLevelVisibility()
+        applyAccessHintIfNeeded()
     }
 
     func setRestoreVisible(_ visible: Bool) {
         restoreButton.isHidden = !visible
+        refreshLevelVisibility()
+    }
+
+    private func pinIconHitTarget(_ button: UIButton) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 36),
+            button.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    private func refreshLevelVisibility() {
+        if isSleeping || accessHintVisible {
+            levelStack.isHidden = true
+            return
+        }
+        let textCount = statusLabel.text?.count ?? 0
+        let accessoryVisible = !globeButton.isHidden || !restoreButton.isHidden
+        levelStack.isHidden = textCount > 8 || accessoryVisible
+    }
+
+    private func applyAccessHintIfNeeded() {
+        guard accessHintVisible else { return }
+        statusLabel.text = "需开启完全访问"
+        statusLabel.textColor = YiJieTheme.textPrimaryUI
+        accessBanner.isHidden = true
+        levelStack.isHidden = true
     }
 
     func updateAudioLevel(_ level: Float) {

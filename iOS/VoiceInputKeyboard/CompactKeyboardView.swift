@@ -52,6 +52,8 @@ final class CompactKeyboardView: UIView {
     private let composingBadge = UIButton(type: .system)
     private let candidateScrollView = UIScrollView()
     private let candidateStack = UIStackView()
+    private let candidateTrailingFade = UIView()
+    private let candidateFadeLayer = CAGradientLayer()
     private let expandGridButton = UIButton(type: .system)
 
     private let keysStack = UIStackView()
@@ -163,8 +165,17 @@ final class CompactKeyboardView: UIView {
 
         candidateScrollView.showsHorizontalScrollIndicator = false
         candidateScrollView.alwaysBounceHorizontal = true
+        candidateScrollView.clipsToBounds = true
         candidateScrollView.translatesAutoresizingMaskIntoConstraints = false
         candidateBar.addSubview(candidateScrollView)
+
+        candidateTrailingFade.isUserInteractionEnabled = false
+        candidateTrailingFade.translatesAutoresizingMaskIntoConstraints = false
+        candidateBar.addSubview(candidateTrailingFade)
+        candidateFadeLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        candidateFadeLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        candidateTrailingFade.layer.addSublayer(candidateFadeLayer)
+        updateCandidateFadeColors()
 
         candidateStack.axis = .horizontal
         candidateStack.spacing = 6
@@ -247,6 +258,11 @@ final class CompactKeyboardView: UIView {
             candidateScrollView.trailingAnchor.constraint(equalTo: expandGridButton.leadingAnchor, constant: -4),
             candidateScrollView.topAnchor.constraint(equalTo: candidateBar.topAnchor),
             candidateScrollView.bottomAnchor.constraint(equalTo: candidateBottomHairline.topAnchor),
+
+            candidateTrailingFade.trailingAnchor.constraint(equalTo: candidateScrollView.trailingAnchor),
+            candidateTrailingFade.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
+            candidateTrailingFade.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
+            candidateTrailingFade.widthAnchor.constraint(equalToConstant: 16),
 
             candidateStack.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
             candidateStack.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
@@ -533,7 +549,7 @@ final class CompactKeyboardView: UIView {
 
         // Adjust scrollView leading inset dynamically when composingBadge is visible
         let badgePadding: CGFloat = isComposing ? (composingBadge.intrinsicContentSize.width + 10) : 0
-        candidateScrollView.contentInset = UIEdgeInsets(top: 0, left: badgePadding, bottom: 0, right: 6)
+        candidateScrollView.contentInset = UIEdgeInsets(top: 0, left: badgePadding, bottom: 0, right: 16)
         candidateScrollView.setContentOffset(CGPoint(x: -badgePadding, y: 0), animated: false)
 
         if isComposing {
@@ -556,7 +572,7 @@ final class CompactKeyboardView: UIView {
                 btn.layer.cornerCurve = .continuous
                 btn.layer.borderWidth = 0.75
                 btn.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
-                btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11)
+                btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
                 btn.accessibilityIdentifier = sym
                 btn.addTarget(self, action: #selector(quickPunctuationTapped(_:)), for: .touchUpInside)
                 candidateStack.addArrangedSubview(btn)
@@ -792,13 +808,27 @@ final class CompactKeyboardView: UIView {
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        candidateFadeLayer.frame = candidateTrailingFade.bounds
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        updateCandidateFadeColors()
         configureLangToggleButton()
         composingBadge.layer.borderColor = YiJieTheme.goldBorderUI.cgColor
         cursorLeftButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         cursorRightButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         applyLayout(layout)
+    }
+
+    private func updateCandidateFadeColors() {
+        let bg = YiJieTheme.keyboardBarBgUI.resolvedColor(with: traitCollection)
+        candidateFadeLayer.colors = [
+            bg.withAlphaComponent(0).cgColor,
+            bg.cgColor,
+        ]
     }
 }
