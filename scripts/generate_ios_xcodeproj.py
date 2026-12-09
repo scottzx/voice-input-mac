@@ -20,7 +20,7 @@ PROJECT_DIR = IOS_DIR / "VoiceInputiOS.xcodeproj"
 TEAM_ID = os.environ.get("DEVELOPMENT_TEAM", "3HJ3R6SXAL")
 DEPLOYMENT_TARGET = "16.4"
 BUNDLE_PREFIX = "work.1agents.VoiceInput"
-MARKETING_VERSION = os.environ.get("IOS_MARKETING_VERSION", "0.4.0")
+MARKETING_VERSION = os.environ.get("IOS_MARKETING_VERSION", "1.0.0")
 BUILD_NUMBER = os.environ.get("IOS_BUILD_NUMBER", "1")
 
 
@@ -48,7 +48,10 @@ def generate() -> None:
         p for p in shared_ipc_all
         if p.endswith("VoiceInputIPC.swift") or p.endswith("YiJieTheme.swift")
     ]
-    shared_inline_editor = ["../Sources/VoiceInputShared/InlineUtteranceEditor.swift"]
+    shared_keyboard_pure_swift = [
+        "../Sources/VoiceInputShared/InlineUtteranceEditor.swift",
+        "../Sources/VoiceInputShared/PinyinEngine.swift",
+    ]
     app_sources = collect_swift("VoiceInputApp")
     kb_sources = collect_swift("VoiceInputKeyboard")
     la_sources = collect_swift("VoiceInputLiveActivity")
@@ -60,7 +63,7 @@ def generate() -> None:
             all_files[rel_path] = (make_id(f"fileref:{rel_path}"), file_type)
         return all_files[rel_path][0]
 
-    for p in shared_ipc_all + shared_inline_editor + app_sources + kb_sources + la_sources:
+    for p in shared_ipc_all + shared_keyboard_pure_swift + app_sources + kb_sources + la_sources:
         add_file(p, "sourcecode.swift")
 
     for plist in [
@@ -79,18 +82,37 @@ def generate() -> None:
         if (IOS_DIR / ent).exists():
             add_file(ent, "text.plist.entitlements")
 
-    app_asset_catalogs: list[tuple[str, str, str]] = []
+    app_resources: list[tuple[str, str, str]] = []
+    kb_resources: list[tuple[str, str, str]] = []
+    la_resources: list[tuple[str, str, str]] = []
+
     app_assets_rel = "VoiceInputApp/Assets.xcassets"
     if (IOS_DIR / app_assets_rel).exists():
         assets_fid = add_file(app_assets_rel, "folder.assetcatalog")
         assets_bfid = make_id(f"bf:App:Resources:{app_assets_rel}")
-        app_asset_catalogs.append((assets_bfid, assets_fid, "Assets.xcassets"))
+        app_resources.append((assets_bfid, assets_fid, "Assets.xcassets"))
+
+    for target_name, rel_path, bucket in [
+        ("App", "VoiceInputApp/PrivacyInfo.xcprivacy", app_resources),
+        ("Keyboard", "VoiceInputKeyboard/PrivacyInfo.xcprivacy", kb_resources),
+        ("LiveActivity", "VoiceInputLiveActivity/PrivacyInfo.xcprivacy", la_resources),
+    ]:
+        if (IOS_DIR / rel_path).exists():
+            fid = add_file(rel_path, "text.xml")
+            bfid = make_id(f"bf:{target_name}:Resources:{rel_path}")
+            bucket.append((bfid, fid, Path(rel_path).name))
+
+    kb_lexicon_rel = "VoiceInputKeyboard/pinyin_lexicon.tsv"
+    if (IOS_DIR / kb_lexicon_rel).exists():
+        lex_fid = add_file(kb_lexicon_rel, "text.tab-separated-values")
+        lex_bfid = make_id(f"bf:Keyboard:Resources:{kb_lexicon_rel}")
+        kb_resources.append((lex_bfid, lex_fid, "pinyin_lexicon.tsv"))
 
     silero_rel = "../Sources/VoiceInputShared/Resources/SileroVAD.mlmodelc"
     if (IOS_DIR / silero_rel).exists():
         silero_fid = add_file(silero_rel, "folder")
         silero_bfid = make_id(f"bf:App:Resources:{silero_rel}")
-        app_asset_catalogs.append((silero_bfid, silero_fid, "SileroVAD.mlmodelc"))
+        app_resources.append((silero_bfid, silero_fid, "SileroVAD.mlmodelc"))
 
     # Product file references
     app_prod_id = make_id("product:VoiceInputiOS.app")
@@ -114,7 +136,7 @@ def generate() -> None:
         return out
 
     app_bfs = make_source_bfs("App", app_sources + shared_ipc_all)
-    kb_bfs = make_source_bfs("Keyboard", kb_sources + shared_ipc_keyboard + shared_inline_editor)
+    kb_bfs = make_source_bfs("Keyboard", kb_sources + shared_ipc_keyboard + shared_keyboard_pure_swift)
     la_bfs = make_source_bfs("LiveActivity", la_sources + shared_ipc_all)
 
     # Embed extension build files
@@ -192,7 +214,7 @@ def generate() -> None:
     lines.append("\n/* Begin PBXBuildFile section */")
     for bfid, fid, name in app_bfs + kb_bfs + la_bfs:
         lines.append(f"\t\t{bfid} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fid} /* {name} */; }};")
-    for bfid, fid, name in app_asset_catalogs:
+    for bfid, fid, name in app_resources + kb_resources + la_resources:
         lines.append(f"\t\t{bfid} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {fid} /* {name} */; }};")
     lines.append(f"\t\t{bf_prod_shared_id} /* VoiceInputShared in Frameworks */ = {{isa = PBXBuildFile; productRef = {prod_shared_id} /* VoiceInputShared */; }};")
     lines.append(f"\t\t{bf_prod_llm_id} /* LocalLLMKit in Frameworks */ = {{isa = PBXBuildFile; productRef = {prod_llm_id} /* LocalLLMKit */; }};")
@@ -407,9 +429,9 @@ def generate() -> None:
     # PBXResourcesBuildPhase
     lines.append("\n/* Begin PBXResourcesBuildPhase section */")
     for phase_id, res_bfs in [
-        (app_resources_phase, app_asset_catalogs),
-        (kb_resources_phase, []),
-        (la_resources_phase, []),
+        (app_resources_phase, app_resources),
+        (kb_resources_phase, kb_resources),
+        (la_resources_phase, la_resources),
     ]:
         lines.append(f"\t\t{phase_id} /* Resources */ = {{")
         lines.append("\t\t\tisa = PBXResourcesBuildPhase;")
@@ -483,7 +505,7 @@ def generate() -> None:
         "SDKROOT": "iphoneos",
         "SUPPORTED_PLATFORMS": "iphoneos",
         "SWIFT_VERSION": "5.0",
-        "TARGETED_DEVICE_FAMILY": "1,2",
+        "TARGETED_DEVICE_FAMILY": "1",
     }
 
     lines.append("\n/* Begin XCBuildConfiguration section */")

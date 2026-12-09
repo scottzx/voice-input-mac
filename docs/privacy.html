@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>一芥语音输入 · Voice Input — 隐私政策 / Privacy Policy</title>
+  <meta name="description" content="一芥语音输入（Voice Input）隐私政策：100% 本地离线语音识别与润色，不上传任何语音或输入内容。" />
+  <style>
+    :root {
+      --canvas: #F6F3EA;
+      --surface: #FFFDF8;
+      --surface-alt: #F3EDE0;
+      --border: #DFD8C8;
+      --gold-border: #DDCAA5;
+      --text: #16231F;
+      --body: #3D4D47;
+      --muted: #66756F;
+      --accent: #163B31;
+      --gold-ink: #8A6630;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #0A1C16;
+        --surface: #0E2720;
+        --surface-alt: #163B31;
+        --border: rgba(228, 199, 141, 0.2);
+        --gold-border: rgba(228, 199, 141, 0.34);
+        --text: #F4F1E8;
+        --body: #C6D4CE;
+        --muted: #8EA59D;
+        --accent: #E4C78D;
+        --gold-ink: #E4C78D;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--canvas);
+      color: var(--text);
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 36px 20px 72px;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--accent);
+      text-decoration: none;
+      letter-spacing: 0.02em;
+    }
+    .nav {
+      display: flex;
+      gap: 12px;
+      font-size: 13px;
+    }
+    .nav a {
+      color: var(--muted);
+      text-decoration: none;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .nav a:hover { color: var(--text); border-color: var(--gold-border); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--gold-border);
+      border-radius: 18px;
+      padding: 28px 26px;
+      margin-bottom: 20px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--gold-ink);
+      background: var(--surface-alt);
+      border: 1px solid var(--gold-border);
+      border-radius: 999px;
+      padding: 3px 12px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 4px 0 8px;
+      line-height: 1.3;
+    }
+    .meta {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 22px 0 8px;
+      color: var(--text);
+    }
+    p, li {
+      font-size: 15px;
+      color: var(--body);
+    }
+    ul {
+      padding-left: 20px;
+      margin: 8px 0 14px;
+    }
+    li { margin-bottom: 6px; }
+    .highlight {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin: 14px 0;
+      font-size: 14px;
+      color: var(--text);
+    }
+    .footer {
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 32px;
+    }
+    .footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <a class="brand" href="./">一芥语音输入 · Voice Input</a>
+      <nav class="nav">
+        <a href="./">产品支持</a>
+        <a href="#en">English</a>
+      </nav>
+    </header>
+
+    <section class="card" id="zh">
+      <span class="badge">100% 本地离线推理 · 零数据上传</span>
+      <h1>隐私政策</h1>
+      <p class="meta">生效日期：2026 年 12 月 9 日 · 适用应用：Voice Input（iOS / macOS，Bundle ID: work.1agents.VoiceInput）</p>
+
+      <div class="highlight">
+        <strong>核心承诺：</strong>一芥语音输入（Voice Input）的所有语音识别（SenseVoice）与文本润色（Qwen3）均在您的设备本地离线完成。我们<strong>不收集、不存储、不上传、也不共享</strong>您的任何语音音频、键盘输入、剪贴板或个人身份信息。
+      </div>
+
+      <h2>1. 我们收集哪些数据？</h2>
+      <p><strong>不收集任何个人数据（Data Not Collected）。</strong>本应用无需注册登录，不包含任何第三方统计、广告 SDK 或行为追踪代码。</p>
+
+      <h2>2. 麦克风与后台音频权限说明</h2>
+      <ul>
+        <li>仅在您主动开启语音会话或点击听写时采集麦克风音频；</li>
+        <li>音频数据仅在设备内存中进行实时端侧语音识别（ASR），识别完成后立即释放，<strong>不会写入远端服务器，也不会保存录音文件</strong>；</li>
+        <li>后台音频模式（Background Audio）仅用于在您切换到其他 App 并使用「Voice Input」系统键盘时持续提供实时离线听写，伴随系统麦克风状态提示与灵动岛实时显示，并支持静默自动关闭麦克风。</li>
+      </ul>
+
+      <h2>3. 自定义系统键盘与「允许完全访问」说明</h2>
+      <ul>
+        <li>「Voice Input」自定义键盘请求「允许完全访问（Full Access）」<strong>仅用于</strong>通过 iOS 本地 App Group 容器与主 App 交换离线转写结果、热词配置及会话状态；</li>
+        <li>键盘扩展本身<strong>不发起任何网络请求</strong>，也不会记录、上传您在任何输入框中键入的内容；</li>
+        <li>若您未开启「允许完全访问」，键盘的基础文字与拼音输入功能仍可完全离线正常使用。</li>
+      </ul>
+
+      <h2>4. 联网场景说明</h2>
+      <p>本应用在日常语音输入与润色过程中完全离线运行。仅当您在「设置」页面主动点击下载开源离线模型（如 SenseVoice、Qwen3 GGUF 权重）时，设备会直接连接公开模型托管源（如 ModelScope 魔搭镜像）下载模型文件，期间不附带任何用户标识或文本数据。</p>
+
+      <h2>5. 本地存储与删除</h2>
+      <p>您的偏好设置、自定义热词规则、最近本地转写记录与下载的离线模型文件均仅保存在您设备本地。您可以随时在应用内清空记录、删除模型，或直接卸载应用以彻底清除所有本地数据。</p>
+
+      <h2>6. 联系我们</h2>
+      <p>如对本隐私政策有任何疑问或建议，请通过 GitHub Issues 或邮件联系我们：<br />
+        GitHub：<a href="https://github.com/scottzx/voice-input-mac/issues">github.com/scottzx/voice-input-mac/issues</a><br />
+        Email：<a href="mailto:139930214@qq.com">139930214@qq.com</a>
+      </p>
+    </section>
+
+    <section class="card" id="en">
+      <span class="badge">100% On-Device · Data Not Collected</span>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective Date: December 9, 2026 · App: Voice Input (iOS / macOS, Bundle ID: work.1agents.VoiceInput)</p>
+
+      <div class="highlight">
+        <strong>Summary:</strong> Voice Input performs all speech recognition (SenseVoice) and text polishing (Qwen3) strictly offline on your device. We do <strong>not</strong> collect, transmit, sell, or share any voice audio, keystrokes, transcripts, or personal data.
+      </div>
+
+      <h2>1. Data Collection</h2>
+      <p><strong>None.</strong> Voice Input requires no account and embeds no analytics, advertising, or tracking SDKs.</p>
+
+      <h2>2. Microphone &amp; Background Audio</h2>
+      <ul>
+        <li>Microphone access is used solely when you start a dictation session.</li>
+        <li>Audio buffers are processed in-memory on your device and discarded immediately after transcription. No audio is uploaded or archived remotely.</li>
+        <li>Background audio mode exists exclusively so you can dictate continuously while typing in other apps via the Voice Input custom keyboard, with visible Live Activity indicators and automatic idle shutoff.</li>
+      </ul>
+
+      <h2>3. Custom Keyboard &amp; Full Access</h2>
+      <ul>
+        <li>The Voice Input keyboard extension requests Full Access <strong>only</strong> to exchange on-device transcription results and session state with the companion host app through a local iOS App Group container.</li>
+        <li>The keyboard extension makes <strong>zero network requests</strong> and never logs or uploads keystrokes.</li>
+        <li>When Full Access is disabled, offline text and Pinyin typing remain fully functional.</li>
+      </ul>
+
+      <h2>4. Network Access</h2>
+      <p>Daily dictation and polishing run 100% offline. Network access is used solely when you explicitly choose to download open-source model weights (e.g. SenseVoice / Qwen3 GGUF) from public model mirrors.</p>
+
+      <h2>5. Local Storage &amp; Deletion</h2>
+      <p>Preferences, custom hotwords, recent local history, and downloaded models stay exclusively on your device and can be cleared at any time inside the app or by uninstalling the app.</p>
+
+      <h2>6. Contact</h2>
+      <p>Questions or support requests:<br />
+        GitHub: <a href="https://github.com/scottzx/voice-input-mac/issues">github.com/scottzx/voice-input-mac/issues</a><br />
+        Email: <a href="mailto:139930214@qq.com">139930214@qq.com</a>
+      </p>
+    </section>
+
+    <footer class="footer">
+      <a href="./">返回产品支持页</a> · <a href="https://github.com/scottzx/voice-input-mac">GitHub 仓库</a>
+    </footer>
+  </main>
+</body>
+</html>
