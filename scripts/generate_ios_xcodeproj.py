@@ -48,7 +48,10 @@ def generate() -> None:
         p for p in shared_ipc_all
         if p.endswith("VoiceInputIPC.swift") or p.endswith("YiJieTheme.swift")
     ]
-    shared_inline_editor = ["../Sources/VoiceInputShared/InlineUtteranceEditor.swift"]
+    shared_keyboard_pure_swift = [
+        "../Sources/VoiceInputShared/InlineUtteranceEditor.swift",
+        "../Sources/VoiceInputShared/PinyinEngine.swift",
+    ]
     app_sources = collect_swift("VoiceInputApp")
     kb_sources = collect_swift("VoiceInputKeyboard")
     la_sources = collect_swift("VoiceInputLiveActivity")
@@ -60,7 +63,7 @@ def generate() -> None:
             all_files[rel_path] = (make_id(f"fileref:{rel_path}"), file_type)
         return all_files[rel_path][0]
 
-    for p in shared_ipc_all + shared_inline_editor + app_sources + kb_sources + la_sources:
+    for p in shared_ipc_all + shared_keyboard_pure_swift + app_sources + kb_sources + la_sources:
         add_file(p, "sourcecode.swift")
 
     for plist in [
@@ -99,6 +102,12 @@ def generate() -> None:
             bfid = make_id(f"bf:{target_name}:Resources:{rel_path}")
             bucket.append((bfid, fid, Path(rel_path).name))
 
+    kb_lexicon_rel = "VoiceInputKeyboard/pinyin_lexicon.tsv"
+    if (IOS_DIR / kb_lexicon_rel).exists():
+        lex_fid = add_file(kb_lexicon_rel, "text.tab-separated-values")
+        lex_bfid = make_id(f"bf:Keyboard:Resources:{kb_lexicon_rel}")
+        kb_resources.append((lex_bfid, lex_fid, "pinyin_lexicon.tsv"))
+
     # Product file references
     app_prod_id = make_id("product:VoiceInputiOS.app")
     kb_prod_id = make_id("product:VoiceInputKeyboard.appex")
@@ -121,7 +130,7 @@ def generate() -> None:
         return out
 
     app_bfs = make_source_bfs("App", app_sources + shared_ipc_all)
-    kb_bfs = make_source_bfs("Keyboard", kb_sources + shared_ipc_keyboard + shared_inline_editor)
+    kb_bfs = make_source_bfs("Keyboard", kb_sources + shared_ipc_keyboard + shared_keyboard_pure_swift)
     la_bfs = make_source_bfs("LiveActivity", la_sources + shared_ipc_all)
 
     # Embed extension build files
