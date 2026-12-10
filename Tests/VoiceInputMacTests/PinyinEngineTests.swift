@@ -138,4 +138,38 @@ final class PinyinEngineTests: XCTestCase {
             "got: \(q3.candidates.prefix(8))"
         )
     }
+
+    func testCommonIdiomsAndTrailingPrefixMatchXianErYiJian() throws {
+        let engine = try makeBundledEngine()
+
+        // Exact user repro: "xianeryij" must surface "显而易见" at #1 (not "线而意见")
+        let q1 = engine.query("xianeryij")
+        XCTAssertEqual(q1.candidates.first?.text, "显而易见", "got: \(q1.candidates.prefix(5))")
+
+        // Full pinyin & 简拼 initials for idioms
+        XCTAssertEqual(engine.query("xianeryijian").candidates.first?.text, "显而易见")
+        XCTAssertTrue(engine.query("xeyj").candidates.prefix(3).contains(where: { $0.text == "显而易见" }))
+        XCTAssertEqual(engine.query("shunlichengzh").candidates.first?.text, "顺理成章")
+        XCTAssertEqual(engine.query("pobujid").candidates.first?.text, "迫不及待")
+    }
+
+    func testLearnsAndPersistsPersonalHighFrequencyPhrases() throws {
+        let engine = try makeBundledEngine()
+
+        // Learn a brand-new personal phrase (not in bundled lexicon)
+        engine.learnUserPhrase(syllables: ["bei", "jing", "kao", "ya"], phrase: "北京烤鸭")
+        engine.learnUserPhrase(syllables: ["bei", "jing", "kao", "ya"], phrase: "北京烤鸭")
+
+        // Persisted round-trip into a fresh PinyinEngine instance
+        let savedFreq = engine.exportUserFrequency()
+        let savedPhrases = engine.exportUserPhrases()
+        let restored = try makeBundledEngine()
+        restored.loadUserFrequency(savedFreq)
+        restored.loadUserPhrases(savedPhrases)
+
+        // Works for full pinyin, trailing prefix, and 简拼 initials!
+        XCTAssertEqual(restored.query("beijingkaoya").candidates.first?.text, "北京烤鸭")
+        XCTAssertEqual(restored.query("beijingkaoy").candidates.first?.text, "北京烤鸭")
+        XCTAssertEqual(restored.query("bjky").candidates.first?.text, "北京烤鸭")
+    }
 }
