@@ -59,10 +59,9 @@ final class CompactKeyboardView: UIView {
     private let candidateBar = UIView()
     private let candidateBottomHairline = UIView()
     private let composingBadge = UIButton(type: .system)
+    private let candidateScrollClipView = TrailingFadeContainerView()
     private let candidateScrollView = UIScrollView()
     private let candidateStack = UIStackView()
-    private let candidateTrailingFade = UIView()
-    private let candidateFadeLayer = CAGradientLayer()
     private let expandGridButton = UIButton(type: .system)
 
     private let keysStack = UIStackView()
@@ -119,7 +118,7 @@ final class CompactKeyboardView: UIView {
     }
 
     private func setup() {
-        backgroundColor = YiJieTheme.keyboardBarBgUI
+        backgroundColor = .clear
 
         topHairline.backgroundColor = YiJieTheme.keyboardBarHairlineUI
         topHairline.translatesAutoresizingMaskIntoConstraints = false
@@ -194,7 +193,7 @@ final class CompactKeyboardView: UIView {
 
         // Candidate & Quick Punctuation Bar (44pt)
         candidateBar.translatesAutoresizingMaskIntoConstraints = false
-        candidateBar.backgroundColor = YiJieTheme.keyboardBarBgUI
+        candidateBar.backgroundColor = .clear
         addSubview(candidateBar)
 
         candidateBottomHairline.backgroundColor = YiJieTheme.keyboardBarHairlineUI
@@ -202,12 +201,12 @@ final class CompactKeyboardView: UIView {
         candidateBar.addSubview(candidateBottomHairline)
 
         composingBadge.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
-        composingBadge.setTitleColor(YiJieTheme.goldInkUI, for: .normal)
-        composingBadge.backgroundColor = YiJieTheme.goldSoftUI
+        composingBadge.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
+        composingBadge.backgroundColor = YiJieTheme.keyboardComposingBgUI
         composingBadge.layer.cornerRadius = 8
         composingBadge.layer.cornerCurve = .continuous
         composingBadge.layer.borderWidth = 1
-        composingBadge.layer.borderColor = YiJieTheme.goldBorderUI.cgColor
+        composingBadge.layer.borderColor = YiJieTheme.keyboardComposingBorderUI.cgColor
         composingBadge.contentEdgeInsets = UIEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         composingBadge.addTarget(self, action: #selector(commitRawComposing), for: .touchUpInside)
         composingBadge.isHidden = true
@@ -216,19 +215,16 @@ final class CompactKeyboardView: UIView {
         composingBadge.translatesAutoresizingMaskIntoConstraints = false
         candidateBar.addSubview(composingBadge)
 
+        candidateScrollClipView.backgroundColor = .clear
+        candidateScrollClipView.clipsToBounds = true
+        candidateScrollClipView.translatesAutoresizingMaskIntoConstraints = false
+        candidateBar.addSubview(candidateScrollClipView)
+
         candidateScrollView.showsHorizontalScrollIndicator = false
         candidateScrollView.alwaysBounceHorizontal = true
         candidateScrollView.clipsToBounds = true
         candidateScrollView.translatesAutoresizingMaskIntoConstraints = false
-        candidateBar.addSubview(candidateScrollView)
-
-        candidateTrailingFade.isUserInteractionEnabled = false
-        candidateTrailingFade.translatesAutoresizingMaskIntoConstraints = false
-        candidateBar.addSubview(candidateTrailingFade)
-        candidateFadeLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        candidateFadeLayer.endPoint = CGPoint(x: 1, y: 0.5)
-        candidateTrailingFade.layer.addSublayer(candidateFadeLayer)
-        updateCandidateFadeColors()
+        candidateScrollClipView.addSubview(candidateScrollView)
 
         candidateStack.axis = .horizontal
         candidateStack.spacing = 6
@@ -237,7 +233,7 @@ final class CompactKeyboardView: UIView {
         candidateScrollView.addSubview(candidateStack)
 
         expandGridButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
-        expandGridButton.tintColor = YiJieTheme.textMutedUI
+        expandGridButton.tintColor = YiJieTheme.keyboardTextMutedUI
         expandGridButton.addTarget(self, action: #selector(toggleCandidateGrid), for: .touchUpInside)
         expandGridButton.isHidden = true
         expandGridButton.translatesAutoresizingMaskIntoConstraints = false
@@ -302,15 +298,15 @@ final class CompactKeyboardView: UIView {
             expandGridButton.widthAnchor.constraint(equalToConstant: 30),
             expandGridButton.heightAnchor.constraint(equalToConstant: 30),
 
-            candidateScrollView.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
-            candidateScrollView.trailingAnchor.constraint(equalTo: expandGridButton.leadingAnchor, constant: -4),
-            candidateScrollView.topAnchor.constraint(equalTo: candidateBar.topAnchor),
-            candidateScrollView.bottomAnchor.constraint(equalTo: candidateBottomHairline.topAnchor),
+            candidateScrollClipView.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
+            candidateScrollClipView.trailingAnchor.constraint(equalTo: expandGridButton.leadingAnchor, constant: -4),
+            candidateScrollClipView.topAnchor.constraint(equalTo: candidateBar.topAnchor),
+            candidateScrollClipView.bottomAnchor.constraint(equalTo: candidateBottomHairline.topAnchor),
 
-            candidateTrailingFade.trailingAnchor.constraint(equalTo: candidateScrollView.trailingAnchor),
-            candidateTrailingFade.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            candidateTrailingFade.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            candidateTrailingFade.widthAnchor.constraint(equalToConstant: 16),
+            candidateScrollView.leadingAnchor.constraint(equalTo: candidateScrollClipView.leadingAnchor),
+            candidateScrollView.trailingAnchor.constraint(equalTo: candidateScrollClipView.trailingAnchor),
+            candidateScrollView.topAnchor.constraint(equalTo: candidateScrollClipView.topAnchor),
+            candidateScrollView.bottomAnchor.constraint(equalTo: candidateScrollClipView.bottomAnchor),
 
             candidateStack.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
             candidateStack.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
@@ -340,7 +336,7 @@ final class CompactKeyboardView: UIView {
         var config = UIButton.Configuration.filled()
         config.title = layout == .english ? "英文/拼" : "拼音/英"
         config.baseBackgroundColor = YiJieTheme.keyboardIdlePillBgUI
-        config.baseForegroundColor = YiJieTheme.textPrimaryUI
+        config.baseForegroundColor = YiJieTheme.keyboardTextPrimaryUI
         config.background.strokeColor = YiJieTheme.keyboardIdlePillBorderUI
         config.background.strokeWidth = 1
         config.cornerStyle = .capsule
@@ -357,11 +353,11 @@ final class CompactKeyboardView: UIView {
         if voiceAccessRestricted {
             voiceToggleButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
             voiceToggleButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
-            voiceStatusDot.backgroundColor = YiJieTheme.textMutedUI.withAlphaComponent(0.55)
+            voiceStatusDot.backgroundColor = YiJieTheme.keyboardTextMutedUI.withAlphaComponent(0.55)
             voiceMicIcon.image = UIImage(systemName: "lock.fill")
-            voiceMicIcon.tintColor = YiJieTheme.textMutedUI
+            voiceMicIcon.tintColor = YiJieTheme.keyboardTextMutedUI
             voiceStatusLabel.text = "需完全访问"
-            voiceStatusLabel.textColor = YiJieTheme.textPrimaryUI
+            voiceStatusLabel.textColor = YiJieTheme.keyboardTextPrimaryUI
             setVoiceDotPulsing(false)
             return
         }
@@ -369,7 +365,7 @@ final class CompactKeyboardView: UIView {
         guard let status = lastVoiceStatus, status.isSessionFresh() else {
             voiceToggleButton.backgroundColor = YiJieTheme.keyboardSleepingPillBgUI
             voiceToggleButton.layer.borderColor = YiJieTheme.keyboardSleepingPillBorderUI.cgColor
-            voiceStatusDot.backgroundColor = YiJieTheme.textMutedUI.withAlphaComponent(0.55)
+            voiceStatusDot.backgroundColor = YiJieTheme.keyboardTextMutedUI.withAlphaComponent(0.55)
             voiceMicIcon.image = UIImage(systemName: "bolt.fill")
             voiceMicIcon.tintColor = YiJieTheme.keyboardSleepingPillTextUI
             voiceStatusLabel.text = "唤醒语音"
@@ -382,29 +378,29 @@ final class CompactKeyboardView: UIView {
         case .listening, .capturing:
             voiceToggleButton.backgroundColor = YiJieTheme.keyboardRecordingPillBgUI
             voiceToggleButton.layer.borderColor = YiJieTheme.keyboardRecordingPillBorderUI.cgColor
-            voiceStatusDot.backgroundColor = YiJieTheme.recordingUI
+            voiceStatusDot.backgroundColor = YiJieTheme.keyboardRecordingMicUI
             voiceMicIcon.image = UIImage(systemName: "mic.fill")
             voiceMicIcon.tintColor = YiJieTheme.keyboardRecordingMicUI
             voiceStatusLabel.text = status.state == .capturing ? "收音中" : "聆听中"
             voiceStatusLabel.textColor = YiJieTheme.keyboardRecordingPillTextUI
             setVoiceDotPulsing(true)
         case .transcribing, .polishing:
-            voiceToggleButton.backgroundColor = YiJieTheme.goldSoftUI
-            voiceToggleButton.layer.borderColor = YiJieTheme.goldBorderUI.cgColor
-            voiceStatusDot.backgroundColor = YiJieTheme.warningUI
+            voiceToggleButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
+            voiceToggleButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
+            voiceStatusDot.backgroundColor = YiJieTheme.keyboardVoicePolishingDotUI
             voiceMicIcon.image = UIImage(systemName: "sparkles")
-            voiceMicIcon.tintColor = YiJieTheme.warningUI
+            voiceMicIcon.tintColor = YiJieTheme.keyboardVoicePolishingDotUI
             voiceStatusLabel.text = status.state == .polishing ? "润色中" : "识别中"
-            voiceStatusLabel.textColor = YiJieTheme.textPrimaryUI
+            voiceStatusLabel.textColor = YiJieTheme.keyboardTextPrimaryUI
             setVoiceDotPulsing(true)
         default:
-            voiceToggleButton.backgroundColor = YiJieTheme.keyboardPolishOnBgUI
-            voiceToggleButton.layer.borderColor = YiJieTheme.keyboardPolishOnBorderUI.cgColor
-            voiceStatusDot.backgroundColor = YiJieTheme.successUI
+            voiceToggleButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
+            voiceToggleButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
+            voiceStatusDot.backgroundColor = YiJieTheme.keyboardVoiceReadyDotUI
             voiceMicIcon.image = UIImage(systemName: "mic.fill")
-            voiceMicIcon.tintColor = YiJieTheme.keyboardPolishOnFgUI
+            voiceMicIcon.tintColor = YiJieTheme.keyboardTextPrimaryUI
             voiceStatusLabel.text = "语音输入"
-            voiceStatusLabel.textColor = YiJieTheme.keyboardPolishOnFgUI
+            voiceStatusLabel.textColor = YiJieTheme.keyboardTextPrimaryUI
             setVoiceDotPulsing(false)
         }
     }
@@ -428,7 +424,7 @@ final class CompactKeyboardView: UIView {
 
     private func configureCursorButton(_ button: UIButton, systemName: String, action: Selector) {
         button.setImage(UIImage(systemName: systemName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)), for: .normal)
-        button.tintColor = YiJieTheme.textPrimaryUI
+        button.tintColor = YiJieTheme.keyboardTextPrimaryUI
         button.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
         button.layer.cornerRadius = 8
         button.layer.cornerCurve = .continuous
@@ -600,23 +596,27 @@ final class CompactKeyboardView: UIView {
         let button = UIButton(type: .system)
         switch spec.style {
         case .primary:
-            button.backgroundColor = YiJieTheme.keyboardPolishOnBgUI
-            button.setTitleColor(YiJieTheme.keyboardPolishOnFgUI, for: .normal)
-            button.layer.borderWidth = 1
-            button.layer.borderColor = YiJieTheme.keyboardPolishOnBorderUI.cgColor
+            button.backgroundColor = YiJieTheme.keyboardPrimaryKeyBgUI
+            button.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
+            button.layer.borderWidth = 0.75
+            button.layer.borderColor = YiJieTheme.keyboardPrimaryKeyBorderUI.cgColor
         case .special:
             button.backgroundColor = YiJieTheme.keyboardSpecialKeyBgUI
-            button.setTitleColor(YiJieTheme.textPrimaryUI, for: .normal)
-            button.layer.borderWidth = 1
+            button.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
+            button.layer.borderWidth = 0.75
             button.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         case .normal:
             button.backgroundColor = YiJieTheme.keyboardKeyBgUI
-            button.setTitleColor(YiJieTheme.textPrimaryUI, for: .normal)
-            button.layer.borderWidth = 1
+            button.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
+            button.layer.borderWidth = 0.5
             button.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         }
         button.layer.cornerRadius = YiJieTheme.Radius.control
         button.layer.cornerCurve = .continuous
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOffset = CGSize(width: 0, height: 1)
+        button.layer.shadowRadius = 0.5
+        button.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.14
 
         let fontSize: CGFloat
         if spec.id == "space" || spec.id == "return" || spec.id == "123" || spec.id == "backText" || spec.id == "'" || spec.id == "lang" {
@@ -637,7 +637,7 @@ final class CompactKeyboardView: UIView {
         if spec.id == "backspace" {
             button.setTitle(nil, for: .normal)
             button.setImage(UIImage(systemName: "delete.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)), for: .normal)
-            button.tintColor = YiJieTheme.textPrimaryUI
+            button.tintColor = YiJieTheme.keyboardTextPrimaryUI
             let longPress = UILongPressGestureRecognizer(target: self, action: #selector(deleteLongPress(_:)))
             longPress.minimumPressDuration = 0.35
             button.addGestureRecognizer(longPress)
@@ -690,7 +690,7 @@ final class CompactKeyboardView: UIView {
                 let btn = UIButton(type: .system)
                 btn.setTitle(sym, for: .normal)
                 btn.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
-                btn.setTitleColor(YiJieTheme.textBodyUI, for: .normal)
+                btn.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
                 btn.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
                 btn.layer.cornerRadius = 8
                 btn.layer.cornerCurve = .continuous
@@ -708,12 +708,12 @@ final class CompactKeyboardView: UIView {
         let btn = UIButton(type: .system)
         btn.setTitle(candidate.text, for: .normal)
         btn.titleLabel?.font = .systemFont(ofSize: 16, weight: isTop ? .semibold : .regular)
-        btn.setTitleColor(isTop ? YiJieTheme.keyboardPolishOnFgUI : YiJieTheme.textPrimaryUI, for: .normal)
-        btn.backgroundColor = isTop ? YiJieTheme.keyboardPolishOnBgUI : YiJieTheme.keyboardIdlePillBgUI
+        btn.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
+        btn.backgroundColor = isTop ? YiJieTheme.keyboardPrimaryKeyBgUI : YiJieTheme.keyboardIdlePillBgUI
         btn.layer.cornerRadius = 8
         btn.layer.cornerCurve = .continuous
         btn.layer.borderWidth = 0.75
-        btn.layer.borderColor = (isTop ? YiJieTheme.keyboardPolishOnBorderUI : YiJieTheme.keyboardKeyBorderUI).cgColor
+        btn.layer.borderColor = (isTop ? YiJieTheme.keyboardPrimaryKeyBorderUI : YiJieTheme.keyboardKeyBorderUI).cgColor
         btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11)
         btn.tag = index
         btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
@@ -938,29 +938,53 @@ final class CompactKeyboardView: UIView {
         }
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        candidateFadeLayer.frame = candidateTrailingFade.bounds
-    }
-
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
-        updateCandidateFadeColors()
         configureLangToggleButton()
         refreshVoiceButtonAppearance()
-        composingBadge.layer.borderColor = YiJieTheme.goldBorderUI.cgColor
+        composingBadge.layer.borderColor = YiJieTheme.keyboardComposingBorderUI.cgColor
         cursorLeftButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         cursorRightButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         collapseToVoiceButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         applyLayout(layout)
     }
+}
 
-    private func updateCandidateFadeColors() {
-        let bg = YiJieTheme.keyboardBarBgUI.resolvedColor(with: traitCollection)
-        candidateFadeLayer.colors = [
-            bg.withAlphaComponent(0).cgColor,
-            bg.cgColor,
+/// Transparent trailing-edge alpha fade container that works over `.clear` translucent system backdrops
+/// and keeps its mask frame synced with its own bounds (never clipping to `.zero`).
+private final class TrailingFadeContainerView: UIView {
+    private let fadeMask = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+        fadeMask.colors = [
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.clear.cgColor,
         ]
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 24, bounds.height > 0 else {
+            layer.mask = nil
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeMask.frame = bounds
+        let fadeStart = max(0, (bounds.width - 16) / bounds.width)
+        fadeMask.locations = [0, NSNumber(value: Double(fadeStart)), 1]
+        if layer.mask !== fadeMask {
+            layer.mask = fadeMask
+        }
+        CATransaction.commit()
     }
 }
