@@ -3,38 +3,74 @@ import XCTest
 @testable import VoiceInputShared
 
 final class TextInserterTests: XCTestCase {
-    func testUnsupportedAXUsesClipboardForWebEditor() {
+    func testVerifiedAXDirectWriteSkipsClipboard() {
+        var axWritten: [String] = []
+        XCTAssertTrue(TextInserter.insert("原生输入测试", isTrusted: true, viaAX: {
+            axWritten.append($0)
+            return true
+        }, viaClipboard: { _ in
+            XCTFail("验证通过的 AX 原生直写不应再触碰剪贴板")
+            return true
+        }))
+        XCTAssertEqual(axWritten, ["原生输入测试"])
+    }
+
+    func testUnsupportedOrUnverifiedAXFallsBackToClipboard() {
         let text = "识别后的问题 👋\n第二行"
+        var calls: [String] = []
         var pasted: [String] = []
-        XCTAssertTrue(TextInserter.insert(text, isTrusted: true, viaAX: { _ in false }, viaClipboard: {
+        XCTAssertTrue(TextInserter.insert(text, isTrusted: true, viaAX: { _ in
+            calls.append("AX")
+            return false
+        }, viaClipboard: {
+            calls.append("paste")
             pasted.append($0)
             return true
         }))
+        XCTAssertEqual(calls, ["AX", "paste"])
         XCTAssertEqual(pasted, [text])
     }
 
-    func testWebEditorUsesPasteEvenWhenAXWouldReportSuccess() {
-        var pasted: [String] = []
-        XCTAssertTrue(TextInserter.insert("网页输入测试", isTrusted: true, viaAX: { _ in
-            XCTFail("网页 AX 的成功返回不能证明文字已插入")
-            return true
-        }, viaClipboard: {
-            pasted.append($0)
-            return true
-        }))
-        XCTAssertEqual(pasted, ["网页输入测试"])
-    }
+    func testEvaluateAXDirectWriteVerifiesNativeInsertAndReplace() {
+        // Insert at caret with Emoji (UTF-16 surrogate pair length = 2)
+        let insertOutcome = TextInserter.evaluateAXDirectWrite(
+            writtenText: "你好👋",
+            beforeValue: "前缀后缀",
+            beforeRange: NSRange(location: 2, length: 0),
+            afterValue: "前缀你好👋后缀",
+            afterRange: NSRange(location: 6, length: 0)
+        )
+        XCTAssertEqual(insertOutcome, .verified)
 
-    func testFailedPasteRequestFallsBackToAX() {
-        var calls: [String] = []
-        XCTAssertTrue(TextInserter.insert("你好", isTrusted: true, viaAX: { _ in
-            calls.append("AX")
-            return true
-        }, viaClipboard: { _ in
-            calls.append("paste")
-            return false
-        }))
-        XCTAssertEqual(calls, ["paste", "AX"])
+        // Replace selected range via kAXSelectedTextAttribute
+        let replaceOutcome = TextInserter.evaluateAXDirectWrite(
+            writtenText: "润色后",
+            beforeValue: "前面旧文本尾巴",
+            beforeRange: NSRange(location: 2, length: 3),
+            afterValue: "前面润色后尾巴",
+            afterRange: NSRange(location: 5, length: 0)
+        )
+        XCTAssertEqual(replaceOutcome, .verified)
+
+        // Chromium/Electron silent no-op -> must fall back to paste
+        let silentNoOp = TextInserter.evaluateAXDirectWrite(
+            writtenText: "网页输入测试",
+            beforeValue: "已有内容",
+            beforeRange: NSRange(location: 4, length: 0),
+            afterValue: "已有内容",
+            afterRange: NSRange(location: 4, length: 0)
+        )
+        XCTAssertEqual(silentNoOp, .unchangedFallbackToPaste)
+
+        // App mutated/reformatted text -> must not double insert
+        let reformatted = TextInserter.evaluateAXDirectWrite(
+            writtenText: "hello",
+            beforeValue: "",
+            beforeRange: NSRange(location: 0, length: 0),
+            afterValue: "Hello",
+            afterRange: NSRange(location: 5, length: 0)
+        )
+        XCTAssertEqual(reformatted, .mutatedDoNotDoubleInsert)
     }
 
     func testClipboardFailureIsReported() {

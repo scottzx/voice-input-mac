@@ -26,6 +26,7 @@ public final class TextInserter {
     private let deleteExecutor: ((Int) -> Bool)?
     private let insertExecutor: ((String) -> Bool)?
     public private(set) var lastReplaceMode: String = ""
+    public private(set) var lastInsertMode: String = ""
 
     public init() {
         self.pasteSettleSeconds = 0.075
@@ -95,10 +96,32 @@ public final class TextInserter {
 
     public static let syntheticEventMagic: Int64 = 0x56494D
 
-    /// Insert at the current caret. True means the write was requested, not acknowledged by the app.
+    /// Insert at the current caret. Prefers verified native Accessibility direct write
+    /// (`kAXSelectedTextAttribute`), falling back to clipboard `⌘V` when the target app does not
+    /// expose verifiable AX text or ignores AX writes (e.g. Electron / Chromium / WeChat).
     @discardableResult
     public func insert(_ text: String) -> Bool {
-        Self.insert(text, isTrusted: isTrusted, viaAX: insertViaAX, viaClipboard: pasteViaClipboard)
+        var usedMode = ""
+        let ok = Self.insert(
+            text,
+            isTrusted: isTrusted,
+            viaAX: { [weak self] value in
+                guard let self else { return false }
+                let wrote = self.insertViaAX(value)
+                if wrote { usedMode = "axDirect" }
+                return wrote
+            },
+            viaClipboard: { [weak self] value in
+                guard let self else { return false }
+                let pasted = self.pasteViaClipboard(value)
+                if pasted { usedMode = "clipboard" }
+                return pasted
+            }
+        )
+        if !usedMode.isEmpty {
+            lastInsertMode = usedMode
+        }
+        return ok
     }
 
     /// Sends `count` synthetic Backspace (`kVK_Delete`) keystrokes tagged with `syntheticEventMagic`.
@@ -184,23 +207,33 @@ public final class TextInserter {
                 drainOperationQueue()
                 return
             }
+            lastInsertMode = ""
             _ = runInsert(text)
-            scheduleNextOp(after: pasteSettleSeconds)
+            let delay = (lastInsertMode == "axDirect") ? 0 : pasteSettleSeconds
+            scheduleNextOp(after: delay)
 
         case .replace(let deleteCount, let insertText):
-            // Fast path: atomically select the exact trailing text via AX and replace with ONE ⌘V
-            // (or ONE Backspace when deleting). Eliminates 50–120 Backspace storms in Electron/Web.
+            // Fast path: atomically select the exact trailing text via AX and replace via verified
+            // `kAXSelectedTextAttribute` (zero clipboard, zero Backspaces), falling back to a single ⌘V.
             if deleteCount > 0,
                let expected = item.expectedDeletedText,
                !expected.isEmpty,
                runSelectTrailing(expected) {
-                lastReplaceMode = "axSelect"
                 if insertText.isEmpty {
-                    _ = runDelete(1)
-                    scheduleNextOp(after: 0.05)
+                    if deleteExecutor == nil && insertExecutor == nil && insertViaAX("") {
+                        lastReplaceMode = "axDirect"
+                        scheduleNextOp(after: 0)
+                    } else {
+                        lastReplaceMode = "axSelect"
+                        _ = runDelete(1)
+                        scheduleNextOp(after: 0.05)
+                    }
                 } else {
+                    lastInsertMode = ""
                     _ = runInsert(insertText)
-                    scheduleNextOp(after: pasteSettleSeconds)
+                    lastReplaceMode = (lastInsertMode == "axDirect") ? "axDirect" : "axSelect"
+                    let delay = (lastInsertMode == "axDirect") ? 0 : pasteSettleSeconds
+                    scheduleNextOp(after: delay)
                 }
                 return
             }
@@ -410,11 +443,49 @@ public final class TextInserter {
     ) -> Bool {
         guard !text.isEmpty else { return true }
         guard isTrusted else { return false }
-        // Chromium web editors may acknowledge AXSelectedText without inserting.
-        // Paste first so the editor receives its normal paste/input events.
-        // Only fall back when no paste event was posted; never insert twice.
-        if viaClipboard(text) { return true }
-        return viaAX(text)
+        // Prefer verified native Accessibility direct write (zero clipboard touch, zero ⌘V flicker).
+        // `viaAX` must read back and confirm mutation so silent Electron/Web no-ops fall back to paste.
+        if viaAX(text) { return true }
+        return viaClipboard(text)
+    }
+
+    enum AXDirectWriteOutcome: Equatable {
+        case verified
+        case unchangedFallbackToPaste
+        case mutatedDoNotDoubleInsert
+    }
+
+    /// Evaluates whether setting `kAXSelectedTextAttribute` to `writtenText` actually mutated the control.
+    /// - `.verified`: value & slice match the expected post-write state.
+    /// - `.unchangedFallbackToPaste`: value & selection did not change at all (silent Chromium/Electron no-op) → safe to fall back to `⌘V`.
+    /// - `.mutatedDoNotDoubleInsert`: control changed (e.g. normalized newlines/auto-formatted) → treat as applied to avoid double insertion.
+    static func evaluateAXDirectWrite(
+        writtenText: String,
+        beforeValue: String,
+        beforeRange: NSRange,
+        afterValue: String,
+        afterRange: NSRange
+    ) -> AXDirectWriteOutcome {
+        let beforeNS = beforeValue as NSString
+        let afterNS = afterValue as NSString
+        let writtenNS = writtenText as NSString
+        let expectedLen = beforeNS.length - beforeRange.length + writtenNS.length
+        let expectedCaret = beforeRange.location + writtenNS.length
+
+        if afterNS.length == expectedLen,
+           expectedCaret <= afterNS.length,
+           afterRange.length == 0,
+           afterRange.location == expectedCaret {
+            let slice = afterNS.substring(with: NSRange(location: beforeRange.location, length: writtenNS.length))
+            if slice == writtenText {
+                return .verified
+            }
+        }
+
+        if afterValue == beforeValue && afterRange == beforeRange {
+            return .unchangedFallbackToPaste
+        }
+        return .mutatedDoNotDoubleInsert
     }
 
     /// Read currently selected text. Prefers Accessibility, falls back to simulated ⌘C.
@@ -561,21 +632,77 @@ public final class TextInserter {
     }
 
     private func insertViaAX(_ text: String) -> Bool {
-        let system = AXUIElementCreateSystemWide()
-        var focusedRef: CFTypeRef?
-        let copy = AXUIElementCopyAttributeValue(
-            system,
-            kAXFocusedUIElementAttribute as CFString,
-            &focusedRef
-        )
-        guard copy == .success, let focusedRef else { return false }
-        let element = unsafeBitCast(focusedRef, to: AXUIElement.self)
-        let set = AXUIElementSetAttributeValue(
+        guard isTrusted, let element = focusedElement(), !isSecureElement(element) else { return false }
+
+        var isSettable: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &isSettable) == .success,
+              isSettable.boolValue else {
+            return false
+        }
+
+        // Require readable pre-write value & selection range so we can verify the write actually landed
+        // instead of trusting a silent `.success` from Electron/Chromium webviews.
+        guard let beforeSnapshot = readAXValueAndRange(element) else {
+            return false
+        }
+
+        // Guard against bogus out-of-bounds AX ranges before mutating.
+        let beforeNSLen = (beforeSnapshot.value as NSString).length
+        guard beforeSnapshot.range.location >= 0,
+              beforeSnapshot.range.length >= 0,
+              beforeSnapshot.range.location + beforeSnapshot.range.length <= beforeNSLen else {
+            return false
+        }
+
+        // If deleting an empty selection, nothing to do.
+        if text.isEmpty && beforeSnapshot.range.length == 0 {
+            return true
+        }
+
+        let setStatus = AXUIElementSetAttributeValue(
             element,
             kAXSelectedTextAttribute as CFString,
             text as CFString
         )
-        return set == .success
+        guard setStatus == .success else { return false }
+
+        guard let afterSnapshot = readAXValueAndRange(element) else {
+            return false
+        }
+
+        switch Self.evaluateAXDirectWrite(
+            writtenText: text,
+            beforeValue: beforeSnapshot.value,
+            beforeRange: beforeSnapshot.range,
+            afterValue: afterSnapshot.value,
+            afterRange: afterSnapshot.range
+        ) {
+        case .verified, .mutatedDoNotDoubleInsert:
+            return true
+        case .unchangedFallbackToPaste:
+            return false
+        }
+    }
+
+    private func readAXValueAndRange(_ element: AXUIElement) -> (value: String, range: NSRange)? {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let value = valueRef as? String else {
+            return nil
+        }
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef,
+              CFGetTypeID(rangeRef) == AXValueGetTypeID() else {
+            return nil
+        }
+        var cfRange = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &cfRange),
+              cfRange.location >= 0,
+              cfRange.length >= 0 else {
+            return nil
+        }
+        return (value, NSRange(location: cfRange.location, length: cfRange.length))
     }
 
     private func pasteViaClipboard(_ text: String) -> Bool {
