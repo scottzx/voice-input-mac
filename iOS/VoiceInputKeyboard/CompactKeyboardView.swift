@@ -206,6 +206,12 @@ final class CompactKeyboardView: UIView {
         candidateScrollView.showsHorizontalScrollIndicator = false
         candidateScrollView.alwaysBounceHorizontal = true
         candidateScrollView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            candidateScrollView.topEdgeEffect.isHidden = true
+            candidateScrollView.bottomEdgeEffect.isHidden = true
+            candidateScrollView.leftEdgeEffect.isHidden = true
+            candidateScrollView.rightEdgeEffect.isHidden = true
+        }
         candidateScrollView.clipsToBounds = true
         candidateScrollView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         candidateScrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -245,6 +251,10 @@ final class CompactKeyboardView: UIView {
         // Expanded candidate grid overlay (covers key area when browsing many homophones)
         candidateGridOverlay.backgroundColor = YiJieTheme.keyboardBarBgUI
         candidateGridOverlay.showsVerticalScrollIndicator = true
+        if #available(iOS 26.0, *) {
+            candidateGridOverlay.topEdgeEffect.isHidden = true
+            candidateGridOverlay.bottomEdgeEffect.isHidden = true
+        }
         candidateGridOverlay.isHidden = true
         candidateGridOverlay.translatesAutoresizingMaskIntoConstraints = false
         addSubview(candidateGridOverlay)
