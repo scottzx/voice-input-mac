@@ -16,7 +16,6 @@ protocol VoiceBarViewDelegate: AnyObject {
 final class VoiceBarView: UIView {
     weak var delegate: VoiceBarViewDelegate?
 
-    private let topHairline = UIView()
     private let typingButton = UIButton(type: .system)
     private let globeButton = UIButton(type: .system)
     private let dictationButton = UIButton(type: .system)
@@ -33,6 +32,7 @@ final class VoiceBarView: UIView {
     private var polishEnabled = true
     private var isRecording = false
     private var isSleeping = false
+    private var accessHintVisible = false
     private var pulseLayer: CALayer?
     private var barHeightConstraints: [NSLayoutConstraint] = []
 
@@ -47,32 +47,30 @@ final class VoiceBarView: UIView {
     }
 
     private func setup() {
-        backgroundColor = YiJieTheme.keyboardBarBgUI
-
-        topHairline.backgroundColor = YiJieTheme.keyboardBarHairlineUI
-        topHairline.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topHairline)
+        backgroundColor = .clear
 
         typingButton.setImage(UIImage(systemName: "keyboard"), for: .normal)
-        typingButton.tintColor = YiJieTheme.textPrimaryUI
+        typingButton.tintColor = YiJieTheme.keyboardTextPrimaryUI
         typingButton.addTarget(self, action: #selector(tapTyping), for: .touchUpInside)
+        pinIconHitTarget(typingButton)
 
         globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
-        globeButton.tintColor = YiJieTheme.textPrimaryUI
+        globeButton.tintColor = YiJieTheme.keyboardTextPrimaryUI
         globeButton.addTarget(self, action: #selector(tapGlobe), for: .touchUpInside)
         globeButton.isHidden = true
+        pinIconHitTarget(globeButton)
 
         dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
-        dictationButton.layer.cornerRadius = 22
+        dictationButton.layer.cornerRadius = 20
         dictationButton.layer.cornerCurve = .continuous
         dictationButton.layer.borderWidth = 1
         dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
         dictationButton.addTarget(self, action: #selector(tapDictation), for: .touchUpInside)
 
         statusLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        statusLabel.textColor = YiJieTheme.textPrimaryUI
+        statusLabel.textColor = YiJieTheme.keyboardTextPrimaryUI
         statusLabel.text = "轻点说话"
-        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.lineBreakMode = .byTruncatingHead
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         levelStack.axis = .horizontal
@@ -80,7 +78,7 @@ final class VoiceBarView: UIView {
         levelStack.alignment = .center
         barHeightConstraints.removeAll()
         for bar in levelBars {
-            bar.backgroundColor = YiJieTheme.accentUI
+            bar.backgroundColor = YiJieTheme.keyboardTextMutedUI
             bar.layer.cornerRadius = 1.5
             bar.translatesAutoresizingMaskIntoConstraints = false
             let heightConstraint = bar.heightAnchor.constraint(equalToConstant: 5)
@@ -92,11 +90,11 @@ final class VoiceBarView: UIView {
             levelStack.addArrangedSubview(bar)
         }
 
-        micIconView.tintColor = YiJieTheme.accentUI
+        micIconView.tintColor = YiJieTheme.keyboardTextPrimaryUI
         micIconView.setContentHuggingPriority(.required, for: .horizontal)
         micIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        levelStack.setContentHuggingPriority(.required, for: .horizontal)
-        levelStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        levelStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        levelStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let centerStack = UIStackView(arrangedSubviews: [micIconView, statusLabel, levelStack])
         centerStack.axis = .horizontal
@@ -110,20 +108,21 @@ final class VoiceBarView: UIView {
             centerStack.centerYAnchor.constraint(equalTo: dictationButton.centerYAnchor),
             centerStack.leadingAnchor.constraint(greaterThanOrEqualTo: dictationButton.leadingAnchor, constant: 12),
             centerStack.trailingAnchor.constraint(lessThanOrEqualTo: dictationButton.trailingAnchor, constant: -12),
-            dictationButton.heightAnchor.constraint(equalToConstant: 44),
+            dictationButton.heightAnchor.constraint(equalToConstant: 40),
         ])
 
-        configureBadge(polishButton, title: "润")
+        configureIconBadge(polishButton, systemName: "sparkles", accessibilityLabel: "AI 润色")
         polishButton.addTarget(self, action: #selector(tapPolish), for: .touchUpInside)
 
-        configureBadge(restoreButton, title: "原")
+        configureIconBadge(restoreButton, systemName: "arrow.uturn.backward", accessibilityLabel: "还原识别原文")
         restoreButton.addTarget(self, action: #selector(tapRestore), for: .touchUpInside)
         restoreButton.isHidden = true
         updateRestoreBadge()
 
         deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        deleteButton.tintColor = YiJieTheme.textPrimaryUI
+        deleteButton.tintColor = YiJieTheme.keyboardTextPrimaryUI
         deleteButton.addTarget(self, action: #selector(tapDelete), for: .touchUpInside)
+        pinIconHitTarget(deleteButton)
         let deleteLongPress = UILongPressGestureRecognizer(target: self, action: #selector(deleteLongPress(_:)))
         deleteLongPress.minimumPressDuration = 0.35
         deleteButton.addGestureRecognizer(deleteLongPress)
@@ -133,11 +132,12 @@ final class VoiceBarView: UIView {
         globeButton.addGestureRecognizer(globeLongPress)
 
         returnButton.setImage(UIImage(systemName: "return"), for: .normal)
-        returnButton.tintColor = YiJieTheme.textPrimaryUI
+        returnButton.tintColor = YiJieTheme.keyboardTextPrimaryUI
         returnButton.addTarget(self, action: #selector(tapReturn), for: .touchUpInside)
+        pinIconHitTarget(returnButton)
 
         accessBanner.font = .systemFont(ofSize: 11, weight: .medium)
-        accessBanner.textColor = YiJieTheme.textMutedUI
+        accessBanner.textColor = YiJieTheme.keyboardTextMutedUI
         accessBanner.textAlignment = .center
         accessBanner.numberOfLines = 1
         accessBanner.isHidden = true
@@ -162,13 +162,10 @@ final class VoiceBarView: UIView {
         accessBanner.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            topHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
-            topHairline.topAnchor.constraint(equalTo: topAnchor),
-            topHairline.heightAnchor.constraint(equalToConstant: 1),
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             dictationButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
             accessBanner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             accessBanner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -178,32 +175,37 @@ final class VoiceBarView: UIView {
         updatePolishBadge()
     }
 
-    private func configureBadge(_ button: UIButton, title: String) {
+    private func configureIconBadge(_ button: UIButton, systemName: String, accessibilityLabel: String) {
         var config = UIButton.Configuration.filled()
-        config.title = title
+        config.image = UIImage(systemName: systemName)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         config.baseBackgroundColor = YiJieTheme.keyboardPolishOffBgUI
         config.baseForegroundColor = YiJieTheme.keyboardPolishOffFgUI
         config.cornerStyle = .capsule
-        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 12, weight: .bold)
-            return out
-        }
+        config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 7, bottom: 7, trailing: 7)
         button.configuration = config
+        button.accessibilityLabel = accessibilityLabel
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 32),
+            button.heightAnchor.constraint(equalToConstant: 32),
+        ])
     }
 
     func setShowsGlobe(_ shows: Bool) {
         globeButton.isHidden = !shows
+        refreshLevelVisibility()
     }
 
-    func setFullAccessHintVisible(_ visible: Bool, onVoiceBar: Bool) {
-        accessBanner.isHidden = !visible
-        accessBanner.text = visible
-            ? (onVoiceBar
-                ? "开启完全访问以启用后台语音与润色"
-                : "开启「允许完全访问」后可使用语音润色")
-            : nil
+    func setFullAccessHintVisible(_ visible: Bool, onVoiceBar _: Bool) {
+        accessHintVisible = visible
+        accessBanner.isHidden = true
+        accessBanner.text = nil
+        if visible {
+            statusLabel.text = "需开启完全访问"
+            statusLabel.textColor = YiJieTheme.keyboardTextPrimaryUI
+            levelStack.isHidden = true
+        }
     }
 
     func apply(status: VoiceIPCStatusSnapshot) {
@@ -223,16 +225,16 @@ final class VoiceBarView: UIView {
             dictationButton.layer.borderWidth = 1
             dictationButton.layer.borderColor = YiJieTheme.keyboardSleepingPillBorderUI.cgColor
             updateAudioLevel(0)
+            applyAccessHintIfNeeded()
             return
         }
 
         isSleeping = false
-        levelStack.isHidden = false
         statusLabel.text = status.statusText.isEmpty ? status.state.shortLabel : status.statusText
         let recording = status.state == .listening || status.state == .capturing
-        statusLabel.textColor = recording ? YiJieTheme.keyboardRecordingPillTextUI : YiJieTheme.textPrimaryUI
+        statusLabel.textColor = recording ? YiJieTheme.keyboardRecordingPillTextUI : YiJieTheme.keyboardTextPrimaryUI
         micIconView.image = UIImage(systemName: recording ? "mic.fill" : "mic")
-        micIconView.tintColor = recording ? YiJieTheme.keyboardRecordingMicUI : YiJieTheme.accentUI
+        micIconView.tintColor = recording ? YiJieTheme.keyboardRecordingMicUI : YiJieTheme.keyboardTextPrimaryUI
         setRecordingAppearance(recording)
         if !recording {
             dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
@@ -240,21 +242,49 @@ final class VoiceBarView: UIView {
             dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
         }
         updateAudioLevel(status.audioLevel)
+        refreshLevelVisibility()
+        applyAccessHintIfNeeded()
     }
 
     func setRestoreVisible(_ visible: Bool) {
         restoreButton.isHidden = !visible
+        refreshLevelVisibility()
+    }
+
+    private func pinIconHitTarget(_ button: UIButton) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 36),
+            button.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    private func refreshLevelVisibility() {
+        if isSleeping || accessHintVisible {
+            levelStack.isHidden = true
+            return
+        }
+        let textCount = statusLabel.text?.count ?? 0
+        let accessoryVisible = !globeButton.isHidden || !restoreButton.isHidden
+        levelStack.isHidden = textCount > 8 || accessoryVisible
+    }
+
+    private func applyAccessHintIfNeeded() {
+        guard accessHintVisible else { return }
+        statusLabel.text = "需开启完全访问"
+        statusLabel.textColor = YiJieTheme.keyboardTextPrimaryUI
+        accessBanner.isHidden = true
+        levelStack.isHidden = true
     }
 
     func updateAudioLevel(_ level: Float) {
         let normalized = max(0, min(1, level))
-        // Center-peaked organic 5-bar envelope: champagne gold on dark emerald pill, emerald/gold on idle.
         let weights: [Float] = [0.55, 0.85, 1.0, 0.85, 0.55]
         let thresholds: [Float] = [0.06, 0.18, 0.34, 0.52, 0.72]
-        let activeColor: UIColor = isRecording ? YiJieTheme.keyboardRecordingLevelUI : YiJieTheme.accentUI
+        let activeColor: UIColor = isRecording ? YiJieTheme.keyboardRecordingLevelUI : YiJieTheme.keyboardTextPrimaryUI
         let inactiveColor: UIColor = isRecording
             ? YiJieTheme.keyboardRecordingLevelUI.withAlphaComponent(0.28)
-            : YiJieTheme.textMutedUI.withAlphaComponent(0.32)
+            : YiJieTheme.keyboardTextMutedUI.withAlphaComponent(0.32)
         for (index, bar) in levelBars.enumerated() {
             let active = normalized >= thresholds[index]
             let height = 5 + CGFloat(normalized * weights[index]) * 18
@@ -272,14 +302,15 @@ final class VoiceBarView: UIView {
         config.background.strokeColor = polishEnabled ? YiJieTheme.keyboardPolishOnBorderUI : YiJieTheme.keyboardPolishOffBorderUI
         config.background.strokeWidth = 1
         polishButton.configuration = config
+        polishButton.accessibilityValue = polishEnabled ? "已开启" : "已关闭"
         polishButton.alpha = 1
     }
 
     private func updateRestoreBadge() {
         var config = restoreButton.configuration ?? UIButton.Configuration.filled()
-        config.baseBackgroundColor = YiJieTheme.goldSoftUI
-        config.baseForegroundColor = YiJieTheme.keyboardSleepingPillTextUI
-        config.background.strokeColor = YiJieTheme.goldBorderUI
+        config.baseBackgroundColor = YiJieTheme.keyboardIdlePillBgUI
+        config.baseForegroundColor = YiJieTheme.keyboardTextPrimaryUI
+        config.background.strokeColor = YiJieTheme.keyboardIdlePillBorderUI
         config.background.strokeWidth = 1
         restoreButton.configuration = config
     }

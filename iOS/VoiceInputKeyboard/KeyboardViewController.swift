@@ -7,10 +7,11 @@ enum KeyboardDisplayMode {
 
 final class KeyboardViewController: UIInputViewController {
     private enum Height {
-        static let voice: CGFloat = 78
-        /// Spacious full-height typing keyboard (38pt toolbar + 40pt Pinyin candidate bar + 4 full key rows)
-        /// for comfortable post-dictation text editing and refinement.
-        static let typing: CGFloat = 304
+        /// Compact single-row voice capsule bar (iOS appends its own ~55pt bottom bar on Face ID devices).
+        static let voice: CGFloat = 52
+        /// Balanced iOS-native typing keyboard (36pt toolbar + 42pt candidate bar + 4×44pt key rows with 11pt spacing)
+        /// matching native iOS letter key aspect ratio (~3:4) and candidate-to-key proportion (~1:1).
+        static let typing: CGFloat = 298
     }
 
     private let voiceBarView = VoiceBarView()
@@ -18,6 +19,7 @@ final class KeyboardViewController: UIInputViewController {
     private let notificationBridge = DarwinNotificationBridge()
 
     private var heightConstraint: NSLayoutConstraint?
+    private var activeSubviewConstraints: [NSLayoutConstraint] = []
     private var mode: KeyboardDisplayMode = .voiceBar
     private let inlineEditor = InlineUtteranceEditor()
     private var deleteRepeatTimer: Timer?
@@ -121,19 +123,32 @@ final class KeyboardViewController: UIInputViewController {
     private func setupSubviewHierarchy() {
         voiceBarView.translatesAutoresizingMaskIntoConstraints = false
         compactKeyboardView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(voiceBarView)
-        view.addSubview(compactKeyboardView)
-        NSLayoutConstraint.activate([
-            voiceBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            voiceBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            voiceBarView.topAnchor.constraint(equalTo: view.topAnchor),
-            voiceBarView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            compactKeyboardView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            compactKeyboardView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            compactKeyboardView.topAnchor.constraint(equalTo: view.topAnchor),
-            compactKeyboardView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        compactKeyboardView.isHidden = true
+        mountActiveModeView(.voiceBar)
+    }
+
+    /// Mounts ONLY the active mode view into `view` so a hidden full keyboard's vertical AutoLayout
+    /// constraints can never stretch the compact voice-only bar height.
+    private func mountActiveModeView(_ targetMode: KeyboardDisplayMode) {
+        let activeView: UIView = (targetMode == .voiceBar) ? voiceBarView : compactKeyboardView
+        let inactiveView: UIView = (targetMode == .voiceBar) ? compactKeyboardView : voiceBarView
+
+        if inactiveView.superview != nil {
+            NSLayoutConstraint.deactivate(activeSubviewConstraints)
+            activeSubviewConstraints.removeAll()
+            inactiveView.removeFromSuperview()
+        }
+
+        if activeView.superview == nil {
+            view.addSubview(activeView)
+            activeSubviewConstraints = [
+                activeView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                activeView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                activeView.topAnchor.constraint(equalTo: view.topAnchor),
+                activeView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ]
+            NSLayoutConstraint.activate(activeSubviewConstraints)
+        }
+        activeView.isHidden = false
     }
 
     private func wireDelegates() {
@@ -163,8 +178,7 @@ final class KeyboardViewController: UIInputViewController {
     private func applyMode(_ newMode: KeyboardDisplayMode, animated: Bool) {
         mode = newMode
         let target = newMode == .voiceBar ? Height.voice : Height.typing
-        voiceBarView.isHidden = newMode != .voiceBar
-        compactKeyboardView.isHidden = newMode != .typing
+        mountActiveModeView(newMode)
         heightConstraint?.constant = target
 
         let updates: () -> Void = {
@@ -182,6 +196,7 @@ final class KeyboardViewController: UIInputViewController {
         guard isViewVisible else { return }
         let status = VoiceIPCStore.shared.readStatus()
         voiceBarView.apply(status: status)
+        compactKeyboardView.apply(voiceStatus: status)
         updateResultSyncTimer(for: status)
         // Always drain pending results when visible — even if a Darwin notification was dropped
         // or coalesced by iOS while the keyboard extension resumed.
@@ -192,6 +207,7 @@ final class KeyboardViewController: UIInputViewController {
     private func updateFullAccessUI() {
         let restricted = !hasFullAccess
         voiceBarView.setFullAccessHintVisible(restricted, onVoiceBar: mode == .voiceBar)
+        compactKeyboardView.setFullAccessHintVisible(restricted)
     }
 
     private func consumePendingResultIfNeeded() {
@@ -459,12 +475,17 @@ extension KeyboardViewController: VoiceBarViewDelegate {
 }
 
 extension KeyboardViewController: CompactKeyboardViewDelegate {
+    func compactKeyboardDidTapVoiceToggle() {
+        handleDictationTap()
+    }
+
     func compactKeyboardDidTapBackToVoice() {
         applyMode(.voiceBar, animated: true)
         updateFullAccessUI()
     }
 
     func compactKeyboardInsertText(_ text: String) {
+        inlineEditor.commitActive()
         textDocumentProxy.insertText(text)
     }
 
@@ -486,6 +507,7 @@ extension KeyboardViewController: CompactKeyboardViewDelegate {
     }
 
     func compactKeyboardReturn() {
+        inlineEditor.commitActive()
         textDocumentProxy.insertText("\n")
     }
 
