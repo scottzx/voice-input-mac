@@ -8,8 +8,9 @@ struct VoiceInputApp: App {
 
     init() {
         let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithDefaultBackground()
+        navAppearance.configureWithOpaqueBackground()
         navAppearance.backgroundColor = YiJieTheme.canvasUI
+        navAppearance.backgroundEffect = nil
         navAppearance.shadowColor = YiJieTheme.hairlineUI
         navAppearance.largeTitleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
         navAppearance.titleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
@@ -20,6 +21,7 @@ struct VoiceInputApp: App {
         navScrollEdge.titleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
 
         UINavigationBar.appearance().standardAppearance = navAppearance
+        UINavigationBar.appearance().compactAppearance = navAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = navScrollEdge
         UINavigationBar.appearance().tintColor = YiJieTheme.accentUI
 

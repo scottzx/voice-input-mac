@@ -66,7 +66,7 @@ final class VoiceBarView: UIView {
         pinIconHitTarget(globeButton)
 
         dictationButton.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
-        dictationButton.layer.cornerRadius = 22
+        dictationButton.layer.cornerRadius = 20
         dictationButton.layer.cornerCurve = .continuous
         dictationButton.layer.borderWidth = 1
         dictationButton.layer.borderColor = YiJieTheme.keyboardIdlePillBorderUI.cgColor
@@ -113,7 +113,7 @@ final class VoiceBarView: UIView {
             centerStack.centerYAnchor.constraint(equalTo: dictationButton.centerYAnchor),
             centerStack.leadingAnchor.constraint(greaterThanOrEqualTo: dictationButton.leadingAnchor, constant: 12),
             centerStack.trailingAnchor.constraint(lessThanOrEqualTo: dictationButton.trailingAnchor, constant: -12),
-            dictationButton.heightAnchor.constraint(equalToConstant: 44),
+            dictationButton.heightAnchor.constraint(equalToConstant: 40),
         ])
 
         configureBadge(polishButton, title: "润")

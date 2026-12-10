@@ -83,4 +83,59 @@ final class PinyinEngineTests: XCTestCase {
         let after = engine.query("shi").candidates
         XCTAssertEqual(after.first?.text, "试")
     }
+
+    func testFuzzyPinyinPhrasesAndSingleCharsRankBehindExact() throws {
+        let engine = try makeBundledEngine()
+
+        // s <-> sh: "surufa" -> "输入法"
+        let q1 = engine.query("surufa")
+        XCTAssertTrue(q1.candidates.prefix(3).contains(where: { $0.text == "输入法" }), "got: \(q1.candidates.prefix(5))")
+
+        // en <-> eng: "womeng" -> "我们"
+        let q2 = engine.query("womeng")
+        XCTAssertTrue(q2.candidates.prefix(3).contains(where: { $0.text == "我们" }), "got: \(q2.candidates.prefix(5))")
+
+        // z <-> zh: "zongguo" -> "中国"
+        let q3 = engine.query("zongguo")
+        XCTAssertTrue(q3.candidates.prefix(3).contains(where: { $0.text == "中国" }), "got: \(q3.candidates.prefix(5))")
+
+        // Single-char fuzzy: "si" keeps exact "si" chars ahead, and includes fuzzy "是" in top 12
+        let q4 = engine.query("si")
+        XCTAssertTrue(["斯", "四", "司", "思"].contains(q4.candidates.first?.text ?? ""))
+        XCTAssertTrue(q4.candidates.prefix(12).contains(where: { $0.text == "是" }), "got: \(q4.candidates.prefix(12))")
+
+        // Non-transitive guard: n must NOT match r ("ni" must not suggest "日")
+        let q5 = engine.query("ni")
+        XCTAssertFalse(q5.candidates.prefix(14).contains(where: { $0.text == "日" }))
+    }
+
+    func testContinuousMultiWordFuzzyAndTrailingPrefixComposition() throws {
+        let engine = try makeBundledEngine()
+
+        // Continuous 3-word exact + fuzzy: "womengxianzaikaishi" -> "我们现在开始"
+        let q1 = engine.query("womengxianzaikaishi")
+        XCTAssertTrue(
+            q1.candidates.prefix(3).contains(where: { $0.text == "我们现在开始" }),
+            "got: \(q1.candidates.prefix(6))"
+        )
+        // Partial fuzzy prefix selection: "我们" consumes "womeng" (6 chars), leaving "xianzaikaishi"
+        guard let women = q1.candidates.first(where: { $0.text == "我们" }) else {
+            return XCTFail("Expected partial fuzzy prefix '我们' in \(q1.candidates)")
+        }
+        XCTAssertEqual(women.consumedCount, 6)
+
+        // Trailing incomplete syllable multi-word completion: "woxiangxiug" -> "我想修改"
+        let q2 = engine.query("woxiangxiug")
+        XCTAssertTrue(
+            q2.candidates.prefix(4).contains(where: { $0.text == "我想修改" }),
+            "got: \(q2.candidates.prefix(6))"
+        )
+
+        // Multi-word continuous 简拼 initials: "wmxz" -> "我们现在"
+        let q3 = engine.query("wmxz")
+        XCTAssertTrue(
+            q3.candidates.prefix(6).contains(where: { $0.text == "我们现在" }),
+            "got: \(q3.candidates.prefix(8))"
+        )
+    }
 }

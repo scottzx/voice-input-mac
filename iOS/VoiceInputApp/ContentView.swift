@@ -135,11 +135,11 @@ private struct VoiceHomeTab: View {
                 heroCardSection
                 trialSection
                 quickPreferencesSection
+                FloatingTabClearanceSection()
             }
             .navigationTitle("语音输入")
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .yiJieFloatingTabMargin()
             .yiJieNavigationBarBackground()
             .background(YiJieTheme.canvas)
         }
@@ -477,11 +477,11 @@ private struct ProofreadTab: View {
                             .foregroundStyle(YiJieTheme.textMuted)
                     }
                 }
+                FloatingTabClearanceSection()
             }
             .navigationTitle("记录与校对")
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .yiJieFloatingTabMargin()
             .yiJieNavigationBarBackground()
             .background(YiJieTheme.canvas)
             .toolbar {
@@ -602,9 +602,9 @@ private struct SettingsTab: View {
                         showLLMImporter: $showLLMImporter,
                         alertMessage: $alertMessage,
                         onAdvancedOpened: {
-                            DispatchQueue.main.async {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                                 withAnimation(.easeInOut(duration: 0.25)) {
-                                    proxy.scrollTo("llm-url", anchor: .center)
+                                    proxy.scrollTo("llm-url", anchor: .top)
                                 }
                             }
                         }
@@ -612,11 +612,11 @@ private struct SettingsTab: View {
                     hotwordsSection
                     keyboardSection
                     diagnosticsSection
+                    FloatingTabClearanceSection()
                 }
                 .navigationTitle("设置与模型")
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
-                .yiJieFloatingTabMargin()
                 .yiJieNavigationBarBackground()
                 .background(YiJieTheme.canvas)
             }
@@ -837,38 +837,62 @@ private struct ModelsSectionView: View {
                 .listRowSeparatorTint(YiJieTheme.hairline)
             }
 
-            DisclosureGroup("高级：自定义润色模型源 / 本地导入", isExpanded: $showAdvanced) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showAdvanced.toggle()
+                }
+            } label: {
+                HStack {
+                    Text("高级：自定义润色模型源 / 本地导入")
+                        .foregroundStyle(YiJieTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: showAdvanced ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(YiJieTheme.textMuted)
+                }
+            }
+            .listRowBackground(YiJieTheme.surface)
+            .listRowSeparatorTint(YiJieTheme.hairline)
+
+            if showAdvanced {
                 TextField("Qwen3 下载 URL", text: $modelManager.llmDownloadURLString, axis: .vertical)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .foregroundStyle(YiJieTheme.textPrimary)
+                    .listRowBackground(YiJieTheme.surface)
+                    .listRowSeparatorTint(YiJieTheme.hairline)
                     .id("llm-url")
                 TextField("SHA256（可选）", text: $modelManager.llmExpectedSHA256)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .foregroundStyle(YiJieTheme.textPrimary)
+                    .listRowBackground(YiJieTheme.surface)
+                    .listRowSeparatorTint(YiJieTheme.hairline)
                 Button("恢复魔搭默认源") {
                     modelManager.resetLLMToDefaultMirror()
                 }
                 .foregroundStyle(YiJieTheme.accent)
+                .listRowBackground(YiJieTheme.surface)
+                .listRowSeparatorTint(YiJieTheme.hairline)
                 Button("从「文件」导入本地 GGUF") { showLLMImporter = true }
                     .foregroundStyle(YiJieTheme.accent)
+                    .listRowBackground(YiJieTheme.surface)
+                    .listRowSeparatorTint(YiJieTheme.hairline)
             }
-            .onChange(of: showAdvanced) { open in
-                if open { onAdvancedOpened() }
-            }
-            .onAppear {
-                guard showAdvanced, !didAutoScrollAdvanced else { return }
-                didAutoScrollAdvanced = true
-                onAdvancedOpened()
-            }
-            .foregroundStyle(YiJieTheme.textPrimary)
-            .listRowBackground(YiJieTheme.surface)
-            .listRowSeparatorTint(YiJieTheme.hairline)
         } header: {
             Text("离线模型库")
                 .foregroundStyle(YiJieTheme.textMuted)
         } footer: {
             Text(modelManager.storageScopeDescription)
                 .foregroundStyle(YiJieTheme.textMuted)
+        }
+        .onChange(of: showAdvanced) { open in
+            if open { onAdvancedOpened() }
+        }
+        .onAppear {
+            guard showAdvanced, !didAutoScrollAdvanced else { return }
+            didAutoScrollAdvanced = true
+            onAdvancedOpened()
         }
     }
 
@@ -1125,19 +1149,21 @@ private struct AddHotwordSheet: View {
     }
 }
 
-private extension View {
-    /// Floating tab clearance. `contentMargins` is iOS 17+; iOS 16 uses a clear bottom inset.
-    @ViewBuilder
-    func yiJieFloatingTabMargin() -> some View {
-        if #available(iOS 17.0, *) {
-            contentMargins(.bottom, 88, for: .scrollContent)
-        } else {
-            safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: 88)
-            }
+/// Real scrollable bottom clearance section so even barely-full lists (e.g. 393pt Proofread)
+/// extend `contentSize.height` and always scroll final buttons clear of the iOS floating Tab bar.
+private struct FloatingTabClearanceSection: View {
+    var body: some View {
+        Section {
+            Color.clear
+                .frame(height: 84)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets())
         }
     }
+}
 
+private extension View {
     func yiJieNavigationBarBackground() -> some View {
         toolbarBackground(YiJieTheme.canvas, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)

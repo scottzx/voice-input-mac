@@ -22,7 +22,9 @@ public struct PinyinCandidate: Equatable, Sendable {
 /// Supports:
 /// - Full Mandarin syllable segmentation (DP with explicit `'` separator support, e.g. `xi'an`)
 /// - Exact multi-character phrases, prefix completion (`nih` -> `你好`), and 简拼 initials (`nh` -> `你好`)
-/// - Multi-word DP sentence composition (`woxiangxiugai` -> `我想修改`)
+/// - Bidirectional Fuzzy Pinyin (`z↔zh`, `c↔ch`, `s↔sh`, `l↔n`, `f↔h`, `r↔l`, `an↔ang`, `en↔eng`, `in↔ing`, `ian↔iang`, `uan↔uang`)
+/// - Continuous multi-word (2-3+ words) DP sentence composition with exact + fuzzy + trailing-prefix completion
+/// - Multi-word continuous 简拼 initials composition (`wmxz` -> `我们现在`)
 /// - Partial prefix selection (tap `你好` during `nihaoma` -> commits `你好`, keeps `ma`)
 /// - Lightweight MRU/frequency learning for personalized candidate ranking
 public final class PinyinEngine: @unchecked Sendable {
@@ -38,6 +40,8 @@ public final class PinyinEngine: @unchecked Sendable {
     private let compactToPhrases: [String: [(sylKey: String, phrase: String)]]
     private let initialsToPhrases: [String: [String]]
     private let allPhrases: [(syls: [String], compact: String, phrase: String)]
+    private let fuzzyKeyToPhrases: [String: [(syls: [String], phrase: String)]]
+    private let fuzzyBucketToSyllables: [String: [String]]
 
     private var userFrequency: [String: Int] = [:]
     private let maxTrackedFrequency = 256
@@ -48,6 +52,7 @@ public final class PinyinEngine: @unchecked Sendable {
         var compact: [String: [(String, String)]] = [:]
         var initials: [String: [String]] = [:]
         var phrasesList: [([String], String, String)] = []
+        var fuzzyPhrases: [String: [(syls: [String], phrase: String)]] = [:]
 
         for rawLine in tsvContent.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -69,14 +74,43 @@ public final class PinyinEngine: @unchecked Sendable {
                 let syls = key.split(separator: "'").map(String.init)
                 let joined = syls.joined()
                 let initKey = syls.compactMap { $0.first.map(String.init) }.joined()
+                let fuzzyKey = syls.map(Self.fuzzyCanonical).joined(separator: "'")
                 for w in words {
                     compact[joined, default: []].append((key, w))
                     if initKey.count >= 2 {
                         initials[initKey, default: []].append(w)
                     }
                     phrasesList.append((syls, joined, w))
+                    fuzzyPhrases[fuzzyKey, default: []].append((syls, w))
                 }
             }
+        }
+
+        var fuzzySylBuckets: [String: [String]] = [:]
+        for syl in s2c.keys.sorted() {
+            fuzzySylBuckets[Self.fuzzyCanonical(syl), default: []].append(syl)
+        }
+
+        // Rank 简拼 (initials) buckets by common-character priority so high-frequency everyday words
+        // like "我们"/"现在" appear ahead of alphabetically-earlier phrases like "外卖"/"下载".
+        var charBestRank: [String: Int] = [:]
+        for chars in s2c.values {
+            for (rank, ch) in chars.enumerated() {
+                if let existing = charBestRank[ch] {
+                    if rank < existing { charBestRank[ch] = rank }
+                } else {
+                    charBestRank[ch] = rank
+                }
+            }
+        }
+        var rankedInitials: [String: [String]] = [:]
+        for (initKey, words) in initials {
+            rankedInitials[initKey] = words.enumerated().sorted { lhs, rhs in
+                let ls = lhs.element.reduce(0) { $0 + (charBestRank[String($1)] ?? 20) }
+                let rs = rhs.element.reduce(0) { $0 + (charBestRank[String($1)] ?? 20) }
+                if ls != rs { return ls < rs }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
         }
 
         self.syllableToChars = s2c
@@ -84,8 +118,10 @@ public final class PinyinEngine: @unchecked Sendable {
         self.sortedSyllables = s2c.keys.sorted()
         self.exactKeyToPhrases = exact
         self.compactToPhrases = compact
-        self.initialsToPhrases = initials
+        self.initialsToPhrases = rankedInitials
         self.allPhrases = phrasesList
+        self.fuzzyKeyToPhrases = fuzzyPhrases
+        self.fuzzyBucketToSyllables = fuzzySylBuckets
     }
 
     public static func loadBundled(
@@ -184,33 +220,65 @@ public final class PinyinEngine: @unchecked Sendable {
             appendCandidate(phrase, consumed: fullConsumed)
         }
 
-        // 2. Prefix-completed phrase matches when trailing remainder is an incomplete syllable
-        //    (e.g. "nih" -> "ni'hao" -> "你好", "shur" -> "shu'ru" -> "输入")
+        // 1b. Fuzzy full-input phrase matches (e.g. "surufa" -> "输入法", "womeng" -> "我们")
+        if remainder.isEmpty && syllables.count >= 2 {
+            let fuzzyMatches = fuzzyPhraseMatches(for: syllables, includeExact: false)
+            for item in fuzzyMatches.prefix(6) {
+                appendCandidate(item.phrase, consumed: fullConsumed)
+            }
+        }
+
+        // 2. Prefix-completed phrase & multi-word matches when trailing remainder is an incomplete syllable
+        //    (e.g. "nih" -> "你好", "woxiangxiug" -> "我想修改", "womengmingt" -> "我们明天")
         if !remainder.isEmpty && !syllables.isEmpty {
-            let prefixMatched = matchingPhrasesForSyllablesPlusPrefix(syllables: syllables, trailingPrefix: remainder)
-            for phrase in sortByUserFrequency(prefixMatched).prefix(8) {
+            let exactPrefixMatched = matchingPhrasesForSyllablesPlusPrefix(
+                syllables: syllables,
+                trailingPrefix: remainder,
+                allowFuzzy: false
+            )
+            for phrase in sortByUserFrequency(exactPrefixMatched).prefix(8) {
+                appendCandidate(phrase, consumed: fullConsumed)
+            }
+
+            let composedTrailing = composeWithTrailingPrefix(syllables: syllables, trailingPrefix: remainder)
+            for sentence in composedTrailing.prefix(4) {
+                appendCandidate(sentence, consumed: fullConsumed)
+            }
+
+            let fuzzyPrefixMatched = matchingPhrasesForSyllablesPlusPrefix(
+                syllables: syllables,
+                trailingPrefix: remainder,
+                allowFuzzy: true
+            )
+            for phrase in sortByUserFrequency(fuzzyPrefixMatched).prefix(4) {
                 appendCandidate(phrase, consumed: fullConsumed)
             }
         }
 
-        // 3. Multi-word DP sentence composition for 2+ syllables (e.g. "woxiangxiugai" -> "我想修改")
+        // 3. Continuous multi-word (2-3+ words) DP sentence composition (exact + fuzzy)
+        //    (e.g. "woxiangxiugai" -> "我想修改", "womengmingtiankaishi" -> "我们明天开始")
         if syllables.count >= 2 && remainder.isEmpty {
-            if let composed = composeSentence(syllables: syllables) {
+            for composed in composeSentences(syllables: syllables, maxResults: 3) {
                 appendCandidate(composed, consumed: fullConsumed)
             }
         }
 
-        // 4. 简拼 (Initials) phrase matches when user types 2-6 letters (e.g. "nh" -> "你好", "srf" -> "输入法")
-        if !cleaned.contains("'"), compactClean.count >= 2, compactClean.count <= 6 {
+        // 4. 简拼 (Initials) phrase matches + multi-word continuous 简拼 (e.g. "srf" -> "输入法", "wmxz" -> "我们现在")
+        if !cleaned.contains("'"), compactClean.count >= 2, compactClean.count <= 8 {
             if let initPhrases = initialsToPhrases[compactClean] {
                 for phrase in sortByUserFrequency(initPhrases).prefix(8) {
                     appendCandidate(phrase, consumed: fullConsumed)
                 }
             }
+            if compactClean.count >= 4 {
+                for composedInit in composeInitialsSentence(compactClean, maxResults: 6) {
+                    appendCandidate(composedInit, consumed: fullConsumed)
+                }
+            }
         }
 
-        // 5. Partial prefix phrase matches (longest prefix first) so selecting "你好" during "nihaoma"
-        //    commits "你好" and leaves "ma" composing.
+        // 5. Partial prefix phrase matches (longest prefix first, exact then fuzzy) so selecting
+        //    word 1 of a 2-3 word continuous buffer commits word 1 and keeps remaining words composing.
         if syllables.count >= 2 {
             let maxPrefix = remainder.isEmpty ? syllables.count - 1 : syllables.count
             for prefixLen in stride(from: maxPrefix, through: 2, by: -1) {
@@ -222,16 +290,40 @@ public final class PinyinEngine: @unchecked Sendable {
                         appendCandidate(phrase, consumed: consumed)
                     }
                 }
+                let fuzzyPrefix = fuzzyPhraseMatches(for: prefixSyls, includeExact: false)
+                for item in fuzzyPrefix.prefix(3) {
+                    appendCandidate(item.phrase, consumed: consumed)
+                }
+            }
+            // When trailing remainder is still incomplete, also offer the full composed prefix up to syllables
+            if !remainder.isEmpty {
+                let consumed = consumedLength(in: rawInput, forSyllables: syllables)
+                for composedPrefix in composeSentences(syllables: syllables, maxResults: 2) {
+                    appendCandidate(composedPrefix, consumed: consumed)
+                }
             }
         }
 
-        // 6. Leading syllable single-character candidates (frequency ordered)
+        // 6. Leading syllable single-character candidates (exact top chars, then fuzzy neighbors, then remaining exact)
         if let firstSyl = syllables.first {
             let consumed = (syllables.count == 1 && remainder.isEmpty)
                 ? fullConsumed
                 : consumedLength(in: rawInput, forSyllables: [firstSyl])
-            if let chars = syllableToChars[firstSyl] {
-                for ch in sortByUserFrequency(chars) {
+            let exactChars = sortByUserFrequency(syllableToChars[firstSyl] ?? [])
+            let fuzzyChars = fuzzySingleChars(for: firstSyl, maxCount: 8)
+            let leadingExactCount = min(8, exactChars.count)
+            for ch in exactChars.prefix(leadingExactCount) {
+                appendCandidate(ch, consumed: consumed)
+                if results.count >= limit - 1 { break }
+            }
+            if results.count < limit - 1 {
+                for ch in sortByUserFrequency(fuzzyChars) {
+                    appendCandidate(ch, consumed: consumed)
+                    if results.count >= limit - 1 { break }
+                }
+            }
+            if results.count < limit - 1 && exactChars.count > leadingExactCount {
+                for ch in exactChars.dropFirst(leadingExactCount) {
                     appendCandidate(ch, consumed: consumed)
                     if results.count >= limit - 1 { break }
                 }
@@ -336,59 +428,382 @@ public final class PinyinEngine: @unchecked Sendable {
         return sortedSyllables.contains { $0.hasPrefix(prefix) }
     }
 
-    /// Composes a natural multi-word Chinese phrase/sentence from syllables via DP:
-    /// prefers longer dictionary phrases first, falling back to top-frequency single chars.
-    private func composeSentence(syllables: [String]) -> String? {
+    /// Beam-DP multi-word Chinese sentence composer: supports 2-3+ word continuous input
+    /// with both exact and fuzzy phrase transitions, returning top distinct compositions.
+    private func composeSentences(syllables: [String], maxResults: Int = 3) -> [String] {
         let n = syllables.count
-        guard n >= 2 else { return nil }
+        guard n >= 2 else { return [] }
 
-        var dpScore = Array(repeating: Int.min / 4, count: n + 1)
-        var dpText = Array(repeating: "", count: n + 1)
-        dpScore[0] = 0
+        let beamWidth = max(2, maxResults)
+        struct BeamEntry {
+            let score: Int
+            let text: String
+        }
+        var dp: [[BeamEntry]] = Array(repeating: [], count: n + 1)
+        dp[0] = [BeamEntry(score: 0, text: "")]
 
-        for i in 0..<n where dpScore[i] > Int.min / 8 {
+        func insertBeam(_ bucket: inout [BeamEntry], entry: BeamEntry) {
+            if let existingIdx = bucket.firstIndex(where: { $0.text == entry.text }) {
+                if entry.score > bucket[existingIdx].score {
+                    bucket[existingIdx] = entry
+                    bucket.sort { $0.score > $1.score }
+                }
+                return
+            }
+            bucket.append(entry)
+            bucket.sort { $0.score > $1.score }
+            if bucket.count > beamWidth {
+                bucket.removeLast()
+            }
+        }
+
+        for i in 0..<n where !dp[i].isEmpty {
             let maxSpan = min(4, n - i)
-            var matchedPhrase = false
+            var matchedExactPhrase = false
             for span in stride(from: maxSpan, through: 2, by: -1) {
-                let key = syllables[i..<(i + span)].joined(separator: "'")
-                if let phrases = exactKeyToPhrases[key], let best = sortByUserFrequency(phrases).first {
-                    let boost = min(20, userFrequency[best] ?? 0)
-                    // Strongly reward multi-character dictionary phrases over char-by-char output
-                    let score = dpScore[i] + span * 25 + boost
-                    if score > dpScore[i + span] {
-                        dpScore[i + span] = score
-                        dpText[i + span] = dpText[i] + best
-                        matchedPhrase = true
+                let slice = Array(syllables[i..<(i + span)])
+                let key = slice.joined(separator: "'")
+                if let phrases = exactKeyToPhrases[key] {
+                    let topPhrases = sortByUserFrequency(phrases).prefix(2)
+                    for (rank, phrase) in topPhrases.enumerated() {
+                        let boost = min(20, userFrequency[phrase] ?? 0)
+                        let gain = span * 32 + boost - rank * 3
+                        for base in dp[i] {
+                            insertBeam(&dp[i + span], entry: BeamEntry(score: base.score + gain, text: base.text + phrase))
+                        }
+                        matchedExactPhrase = true
+                    }
+                }
+                let fuzzyMatches = fuzzyPhraseMatches(for: slice, includeExact: false)
+                for (rank, item) in fuzzyMatches.prefix(2).enumerated() {
+                    let boost = min(16, userFrequency[item.phrase] ?? 0)
+                    let gain = span * 24 - item.distance * 5 + boost - rank * 3
+                    for base in dp[i] {
+                        insertBeam(&dp[i + span], entry: BeamEntry(score: base.score + gain, text: base.text + item.phrase))
                     }
                 }
             }
-            if let chars = syllableToChars[syllables[i]], let bestChar = sortByUserFrequency(chars).first {
-                let boost = min(10, userFrequency[bestChar] ?? 0)
-                let score = dpScore[i] + (matchedPhrase ? 4 : 6) + boost
-                if score > dpScore[i + 1] {
-                    dpScore[i + 1] = score
-                    dpText[i + 1] = dpText[i] + bestChar
+            if let chars = syllableToChars[syllables[i]] {
+                let topChars = sortByUserFrequency(chars).prefix(2)
+                for (rank, ch) in topChars.enumerated() {
+                    let boost = min(10, userFrequency[ch] ?? 0)
+                    let gain = (matchedExactPhrase ? 5 : 8) + boost - rank * 2
+                    for base in dp[i] {
+                        insertBeam(&dp[i + 1], entry: BeamEntry(score: base.score + gain, text: base.text + ch))
+                    }
+                }
+            } else if let fuzzyFallback = fuzzySingleChars(for: syllables[i], maxCount: 1).first {
+                for base in dp[i] {
+                    insertBeam(&dp[i + 1], entry: BeamEntry(score: base.score + 3, text: base.text + fuzzyFallback))
                 }
             }
         }
 
-        let composed = dpText[n]
-        return composed.isEmpty ? nil : composed
+        return dp[n].prefix(maxResults).map(\.text).filter { !$0.isEmpty }
+    }
+
+    /// Composes a continuous multi-word sentence when the final syllable is still an incomplete prefix
+    /// (e.g. `woxiangxiug` -> `我想修改`, `womengmingt` -> `我们明天`).
+    private func composeWithTrailingPrefix(syllables: [String], trailingPrefix: String) -> [String] {
+        let n = syllables.count
+        guard n >= 2, !trailingPrefix.isEmpty else { return [] }
+
+        var out: [String] = []
+        var seen: Set<String> = []
+        let maxTail = min(3, n - 1)
+        for tailLen in stride(from: maxTail, through: 1, by: -1) {
+            let tailSyls = Array(syllables[(n - tailLen)..<n])
+            let tailExact = matchingPhrasesForSyllablesPlusPrefix(
+                syllables: tailSyls,
+                trailingPrefix: trailingPrefix,
+                allowFuzzy: false
+            )
+            let tailFuzzy = tailExact.isEmpty
+                ? matchingPhrasesForSyllablesPlusPrefix(syllables: tailSyls, trailingPrefix: trailingPrefix, allowFuzzy: true)
+                : []
+            let tailCandidates = sortByUserFrequency(tailExact.isEmpty ? tailFuzzy : tailExact)
+            guard !tailCandidates.isEmpty else { continue }
+
+            let headSyls = Array(syllables[0..<(n - tailLen)])
+            let headTexts: [String]
+            if headSyls.count == 1 {
+                if let ch = sortByUserFrequency(syllableToChars[headSyls[0]] ?? []).first {
+                    headTexts = [ch]
+                } else {
+                    headTexts = []
+                }
+            } else {
+                var heads: [String] = []
+                let headKey = headSyls.joined(separator: "'")
+                if let direct = exactKeyToPhrases[headKey] {
+                    heads.append(contentsOf: sortByUserFrequency(direct).prefix(2))
+                }
+                for f in fuzzyPhraseMatches(for: headSyls, includeExact: false).prefix(2) where !heads.contains(f.phrase) {
+                    heads.append(f.phrase)
+                }
+                for c in composeSentences(syllables: headSyls, maxResults: 2) where !heads.contains(c) {
+                    heads.append(c)
+                }
+                headTexts = heads
+            }
+
+            for head in headTexts.prefix(2) {
+                for tail in tailCandidates.prefix(2) {
+                    let combined = head + tail
+                    if seen.insert(combined).inserted {
+                        out.append(combined)
+                        if out.count >= 4 { return out }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Composes 2-3 word continuous 简拼 initials (e.g. `wmxz` -> `我们现在`, `wxxg` -> `我想修改`).
+    private func composeInitialsSentence(_ compact: String, maxResults: Int = 6) -> [String] {
+        let chars = Array(compact)
+        let n = chars.count
+        guard n >= 4, n <= 8 else { return [] }
+
+        struct Entry {
+            let score: Int
+            let text: String
+        }
+        var dp: [[Entry]] = Array(repeating: [], count: n + 1)
+        dp[0] = [Entry(score: 0, text: "")]
+
+        for i in 0..<n where !dp[i].isEmpty {
+            let maxSpan = min(4, n - i)
+            for span in stride(from: maxSpan, through: 2, by: -1) {
+                let chunk = String(chars[i..<(i + span)])
+                guard let words = initialsToPhrases[chunk], !words.isEmpty else { continue }
+                let topWords = sortByUserFrequency(words).prefix(3)
+                for (rank, w) in topWords.enumerated() {
+                    let boost = min(15, userFrequency[w] ?? 0)
+                    let gain = span * 20 + boost - rank * 3
+                    for base in dp[i] {
+                        let candidate = Entry(score: base.score + gain, text: base.text + w)
+                        if !dp[i + span].contains(where: { $0.text == candidate.text }) {
+                            dp[i + span].append(candidate)
+                        }
+                    }
+                }
+                dp[i + span].sort { $0.score > $1.score }
+                if dp[i + span].count > maxResults {
+                    dp[i + span] = Array(dp[i + span].prefix(maxResults))
+                }
+            }
+        }
+
+        return dp[n].prefix(maxResults).map(\.text).filter { !$0.isEmpty }
     }
 
     private func matchingPhrasesForSyllablesPlusPrefix(
         syllables: [String],
-        trailingPrefix: String
+        trailingPrefix: String,
+        allowFuzzy: Bool
     ) -> [String] {
         var matches: [String] = []
         let targetCount = syllables.count + 1
+        let fuzzyPrefixes = allowFuzzy ? Self.fuzzyPrefixVariants(trailingPrefix) : [trailingPrefix]
         for entry in allPhrases where entry.syls.count == targetCount {
-            if Array(entry.syls.prefix(syllables.count)) == syllables,
-               entry.syls[syllables.count].hasPrefix(trailingPrefix) {
+            let headMatches: Bool
+            if !allowFuzzy {
+                headMatches = Array(entry.syls.prefix(syllables.count)) == syllables
+            } else {
+                var allOk = true
+                var anyFuzzy = false
+                for idx in 0..<syllables.count {
+                    guard let dist = Self.fuzzySyllableDistance(syllables[idx], entry.syls[idx]) else {
+                        allOk = false
+                        break
+                    }
+                    if dist > 0 { anyFuzzy = true }
+                }
+                let tailExact = entry.syls[syllables.count].hasPrefix(trailingPrefix)
+                let tailFuzzy = fuzzyPrefixes.contains { entry.syls[syllables.count].hasPrefix($0) }
+                if allOk && tailFuzzy && (anyFuzzy || !tailExact) {
+                    matches.append(entry.phrase)
+                }
+                continue
+            }
+            if headMatches, entry.syls[syllables.count].hasPrefix(trailingPrefix) {
                 matches.append(entry.phrase)
             }
         }
         return matches
+    }
+
+    // MARK: - Fuzzy Pinyin Helpers
+
+    private func fuzzyPhraseMatches(for syllables: [String], includeExact: Bool) -> [(phrase: String, distance: Int)] {
+        let canonicalKey = syllables.map(Self.fuzzyCanonical).joined(separator: "'")
+        guard let bucket = fuzzyKeyToPhrases[canonicalKey], !bucket.isEmpty else { return [] }
+        var matched: [(phrase: String, distance: Int, order: Int)] = []
+        var seen: Set<String> = []
+        for (order, entry) in bucket.enumerated() where entry.syls.count == syllables.count {
+            var totalDist = 0
+            var ok = true
+            for idx in 0..<syllables.count {
+                guard let d = Self.fuzzySyllableDistance(syllables[idx], entry.syls[idx]) else {
+                    ok = false
+                    break
+                }
+                totalDist += d
+            }
+            guard ok else { continue }
+            if !includeExact && totalDist == 0 { continue }
+            if seen.insert(entry.phrase).inserted {
+                matched.append((entry.phrase, totalDist, order))
+            }
+        }
+        matched.sort { lhs, rhs in
+            if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
+            let lf = userFrequency[lhs.phrase] ?? 0
+            let rf = userFrequency[rhs.phrase] ?? 0
+            if lf != rf { return lf > rf }
+            return lhs.order < rhs.order
+        }
+        return matched.map { ($0.phrase, $0.distance) }
+    }
+
+    private func fuzzySingleChars(for syllable: String, maxCount: Int) -> [String] {
+        let bucket = fuzzyBucketToSyllables[Self.fuzzyCanonical(syllable)] ?? []
+        let neighbors = bucket.filter { cand in
+            cand != syllable && Self.fuzzySyllableDistance(syllable, cand) != nil
+        }
+        guard !neighbors.isEmpty else { return [] }
+        var out: [String] = []
+        var seen: Set<String> = []
+        for rank in 0..<4 {
+            for syl in neighbors {
+                if let chars = syllableToChars[syl], rank < chars.count {
+                    let ch = chars[rank]
+                    if seen.insert(ch).inserted {
+                        out.append(ch)
+                        if out.count >= maxCount { return out }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private static func splitInitialFinal(_ syl: String) -> (initial: String, final: String) {
+        if syl.hasPrefix("zh") || syl.hasPrefix("ch") || syl.hasPrefix("sh") {
+            let idx = syl.index(syl.startIndex, offsetBy: 2)
+            return (String(syl[..<idx]), String(syl[idx...]))
+        }
+        if let first = syl.first, "bpmfdtnlgkhjqxrzcsyw".contains(first) {
+            let idx = syl.index(after: syl.startIndex)
+            return (String(first), String(syl[idx...]))
+        }
+        return ("", syl)
+    }
+
+    /// Coarse canonical bucket key for O(1) fuzzy lookup (always validated by `fuzzySyllableDistance`
+    /// so non-transitive pairs like `n` vs `r` never false-match).
+    private static func fuzzyCanonical(_ syl: String) -> String {
+        let (ini, fin) = splitInitialFinal(syl)
+        let normIni: String
+        switch ini {
+        case "zh": normIni = "z"
+        case "ch": normIni = "c"
+        case "sh": normIni = "s"
+        case "n", "r": normIni = "l"
+        case "h": normIni = "f"
+        default: normIni = ini
+        }
+        let normFin: String
+        if fin.hasSuffix("ang") {
+            normFin = String(fin.dropLast(1)) // ang -> an, iang -> ian, uang -> uan
+        } else if fin.hasSuffix("eng") {
+            normFin = String(fin.dropLast(1)) // eng -> en
+        } else if fin.hasSuffix("ing") {
+            normFin = String(fin.dropLast(1)) // ing -> in
+        } else {
+            normFin = fin
+        }
+        return normIni + normFin
+    }
+
+    /// Exact bidirectional fuzzy syllable distance:
+    /// `z↔zh`, `c↔ch`, `s↔sh`, `l↔n`, `r↔l`, `f↔h`,
+    /// `an↔ang`, `en↔eng`, `in↔ing`, `ian↔iang`, `uan↔uang`.
+    private static func fuzzySyllableDistance(_ a: String, _ b: String) -> Int? {
+        if a == b { return 0 }
+        let (ia, fa) = splitInitialFinal(a)
+        let (ib, fb) = splitInitialFinal(b)
+
+        let iniDist: Int
+        if ia == ib {
+            iniDist = 0
+        } else if isFuzzyInitialPair(ia, ib) {
+            iniDist = 1
+        } else {
+            return nil
+        }
+
+        let finDist: Int
+        if fa == fb {
+            finDist = 0
+        } else if isFuzzyFinalPair(fa, fb) {
+            finDist = 1
+        } else {
+            return nil
+        }
+
+        return iniDist + finDist
+    }
+
+    private static func isFuzzyInitialPair(_ a: String, _ b: String) -> Bool {
+        switch (a, b) {
+        case ("z", "zh"), ("zh", "z"),
+             ("c", "ch"), ("ch", "c"),
+             ("s", "sh"), ("sh", "s"),
+             ("l", "n"), ("n", "l"),
+             ("r", "l"), ("l", "r"),
+             ("f", "h"), ("h", "f"):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isFuzzyFinalPair(_ a: String, _ b: String) -> Bool {
+        switch (a, b) {
+        case ("an", "ang"), ("ang", "an"),
+             ("en", "eng"), ("eng", "en"),
+             ("in", "ing"), ("ing", "in"),
+             ("ian", "iang"), ("iang", "ian"),
+             ("uan", "uang"), ("uang", "uan"):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func fuzzyPrefixVariants(_ prefix: String) -> [String] {
+        var variants = [prefix]
+        let swaps: [(String, String)] = [
+            ("zh", "z"), ("z", "zh"),
+            ("ch", "c"), ("c", "ch"),
+            ("sh", "s"), ("s", "sh"),
+            ("n", "l"), ("l", "n"),
+            ("r", "l"), ("l", "r"),
+            ("f", "h"), ("h", "f"),
+        ]
+        for (from, to) in swaps where prefix.hasPrefix(from) {
+            if from.count == 1 && (prefix.hasPrefix("zh") || prefix.hasPrefix("ch") || prefix.hasPrefix("sh")) {
+                continue
+            }
+            let replaced = to + prefix.dropFirst(from.count)
+            if !variants.contains(replaced) {
+                variants.append(replaced)
+            }
+        }
+        return variants
     }
 
     private func singleCharsForPrefix(_ prefix: String, maxCount: Int) -> [String] {
