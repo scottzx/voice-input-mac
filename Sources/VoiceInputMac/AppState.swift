@@ -106,6 +106,8 @@ final class AppState: ObservableObject {
     private var inlineUtteranceGlue: [String: String] = [:]
     private var inlineTargetBundleID: String?
     private var lastInlineEditAt: Date = .distantPast
+    private var lastUserInteractionAt: Date = .distantPast
+    private var userInputMonitor: Any?
     private let correctionCollector = CorrectionCollector()
     private let traceLogger = PolishTraceLogger()
     private var observationBaselineWork: DispatchWorkItem?
@@ -914,6 +916,7 @@ final class AppState: ObservableObject {
                 }
                 phase = .listening
                 statusLine = listeningHint
+                startUserInputMonitor()
                 accessibilityTrusted = inserter.isTrusted
                 if !inserter.isTrusted && activeBridgeSessionId == nil {
                     errorMessage = "辅助功能未对本版本生效。打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
@@ -937,6 +940,7 @@ final class AppState: ObservableObject {
         dictationEngine.flushActiveSpeech { [weak self] in
             guard let self else { return }
             if self.dictationEngine.pendingUtterances == 0 {
+                self.stopUserInputMonitor()
                 self.phase = .idle
                 self.statusLine = "空闲"
                 self.listenMode = .off
@@ -944,6 +948,29 @@ final class AppState: ObservableObject {
             } else {
                 self.statusLine = "处理剩余片段…"
             }
+        }
+    }
+
+    private func startUserInputMonitor() {
+        guard userInputMonitor == nil else { return }
+        userInputMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+            // Ignore VoiceInputMac's own synthetic Backspace / ⌘V / ⌘C events.
+            if let cg = event.cgEvent,
+               cg.getIntegerValueField(.eventSourceUserData) == TextInserter.syntheticEventMagic {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lastUserInteractionAt = Date()
+                self.inlineEditor.commitActive()
+            }
+        }
+    }
+
+    private func stopUserInputMonitor() {
+        if let monitor = userInputMonitor {
+            NSEvent.removeMonitor(monitor)
+            userInputMonitor = nil
         }
     }
 
@@ -1175,6 +1202,9 @@ final class AppState: ObservableObject {
         dictationEngine.onUtteranceUpdate = { [weak self] update in
             self?.handleSharedUtteranceUpdate(update)
         }
+        dictationEngine.waitForEditorIdle = { [weak self] in
+            await self?.inserter.waitUntilIdle()
+        }
         dictationEngine.onLog = { message in
             Self.diagLogger.notice("engineLog=\(message, privacy: .public)")
         }
@@ -1276,12 +1306,17 @@ final class AppState: ObservableObject {
                 guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == self.inlineTargetBundleID else {
                     return false
                 }
+                // If the user typed or clicked manually since our last synthetic edit, never
+                // send backspaces that could overwrite their manual edits.
+                guard self.lastUserInteractionAt <= self.lastInlineEditAt else {
+                    return false
+                }
                 if let beforeCaret = self.inserter.readTextBeforeCaret(maxChars: max(200, oldText.count + 20)) {
                     return beforeCaret.hasSuffix(oldText)
                 }
                 // Fallback for Electron/Terminal apps that don't expose AX value/range: allow
-                // in-place revision only within the active utterance window in the same app.
-                return Date().timeIntervalSince(self.lastInlineEditAt) < 10.0
+                // in-place revision only within a tight 2.5s window with no manual interaction.
+                return Date().timeIntervalSince(self.lastInlineEditAt) < 2.5
             }
         )
 
@@ -1293,12 +1328,14 @@ final class AppState: ObservableObject {
             case .insert(let t): opKind = "insert(\(t.count))"
             case .replace(let del, let ins): opKind = "replace(del=\(del),ins=\(ins.count))"
             }
-            wrote = inserter.apply(operation)
+            wrote = inserter.apply(operation, expectedDeletedText: inlineEditor.lastReplacedText)
             lastInlineEditAt = Date()
         } else {
             opKind = "none"
         }
-        Self.diagLogger.notice("utteranceUpdate stage=\(update.stage.rawValue, privacy: .public) id=\(String(update.utteranceId.prefix(6)), privacy: .public) textLen=\(update.text.count, privacy: .public) usedLLM=\(update.usedLLM, privacy: .public) op=\(opKind, privacy: .public) wrote=\(wrote, privacy: .public) trusted=\(self.accessibilityTrusted, privacy: .public) bundle=\(currentBundle ?? "<nil>", privacy: .public)")
+        let guardrailTag = PolishTraceRecordFormatting.guardrailRejectionDescription(update.guardrailRejection) ?? "ok"
+        let replaceModeTag = inserter.lastReplaceMode.isEmpty ? "" : " rmode=\(inserter.lastReplaceMode)"
+        Self.diagLogger.notice("utteranceUpdate stage=\(update.stage.rawValue, privacy: .public) id=\(String(update.utteranceId.prefix(6)), privacy: .public) textLen=\(update.text.count, privacy: .public) usedLLM=\(update.usedLLM, privacy: .public) guardrail=\(guardrailTag, privacy: .public) op=\(opKind, privacy: .public)\(replaceModeTag, privacy: .public) wrote=\(wrote, privacy: .public) trusted=\(self.accessibilityTrusted, privacy: .public) bundle=\(currentBundle ?? "<nil>", privacy: .public)")
 
         if !wrote || !inserter.isTrusted {
             errorMessage = "识别成功但没能写入当前输入框。重新编译后系统会把辅助功能当成新应用：打开系统设置 › 隐私与安全性 › 辅助功能，去掉 VoiceInputMac 再重新勾选。"
@@ -1338,6 +1375,7 @@ final class AppState: ObservableObject {
     private func restorePhaseAfterUtterance() {
         let pending = dictationEngine.pendingUtterances
         if stopRequested && pending == 0 {
+            stopUserInputMonitor()
             phase = .idle
             statusLine = lastTranscript.isEmpty ? "空闲" : lastTranscript
             listenMode = .off

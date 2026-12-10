@@ -135,6 +135,30 @@ final class PolishEnhancementsTests: XCTestCase {
         )
     }
 
+    func testGuardrailsRejectDroppedFirstSentenceEvenWhenLengthRatioPasses() {
+        // Sentence 1 (20 chars) + Sentence 2 (28 chars) = 48 chars; keeping only Sentence 2 is ratio 0.58 (> 0.55)
+        let twoSentences = "我昨天去把那个接口性能问题定位出来了。今天上午准备把修复代码整理一下提交审核顺便补个测试。"
+        let onlySecond = "今天上午准备把修复代码整理一下提交审核，顺便补个测试。"
+        if case .failure(.droppedContent) = PolishGuardrails.validate(input: twoSentences, output: onlySecond) {
+            // expected: clause1 dropped
+        } else {
+            XCTFail("应拦截小模型丢弃第一句话的输出")
+        }
+
+        // Unpunctuated fast speech where head is dropped while tail survives
+        let unpunctuated = "嗯那个昨天晚上我测试了手机端语音输入发现有个偶发问题今天下午我们一起排查一下日志看看根因"
+        let droppedHead = "今天下午我们一起排查一下日志，看看具体根因是什么。"
+        if case .failure(.droppedContent) = PolishGuardrails.validate(input: unpunctuated, output: droppedHead) {
+            // expected: head dropped
+        } else {
+            XCTFail("应拦截无标点连续口语丢弃前半句的输出")
+        }
+
+        // Valid multi-sentence polish removing fillers must still succeed
+        let validTwo = "我昨天把接口性能问题定位出来了。今天上午准备把修复代码整理一下提交审核，顺便补个测试。"
+        XCTAssertEqual(PolishGuardrails.validate(input: twoSentences, output: validTwo), .success(validTwo))
+    }
+
     // MARK: - CorrectionCollector
 
     func testCorrectionCollectorClassifiesSmallFixVsUnchangedVsRewrite() {
@@ -236,7 +260,7 @@ final class PolishEnhancementsTests: XCTestCase {
     func testLocalMaxBatchCharsDefaultsTo120ForLegacyJSONAndRoundTrips() throws {
         let legacyJSON = #"{"enabled":true,"mode":"local","localModelPath":"/m.gguf","localPort":18080}"#
         let decoded = try JSONDecoder().decode(PolisherConfig.self, from: Data(legacyJSON.utf8))
-        XCTAssertEqual(decoded.localMaxBatchChars, 120)
+        XCTAssertEqual(decoded.localMaxBatchChars, PolisherConfig.defaultLocalMaxBatchChars)
 
         let custom = PolisherConfig(enabled: true, mode: .local, localModelPath: "/m.gguf", localMaxBatchChars: 80)
         let data = try JSONEncoder().encode(custom)

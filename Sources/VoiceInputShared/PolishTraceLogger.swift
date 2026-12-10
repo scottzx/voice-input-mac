@@ -57,6 +57,8 @@ public enum PolishTraceRecordFormatting {
             return "missingNumbers(\(numbers.joined(separator: ",")))"
         case .answeredQuestion:
             return "answeredQuestion"
+        case .droppedContent(let segment, let recall):
+            return "droppedContent(\(segment):\(String(format: "%.2f", recall)))"
         }
     }
 }

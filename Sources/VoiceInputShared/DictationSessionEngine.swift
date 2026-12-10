@@ -57,7 +57,7 @@ public final class DictationSessionEngine {
             enableLiveStreaming: Bool = true,
             partialIntervalSeconds: TimeInterval = 0.45,
             minPartialSamples: Int = 6_400,
-            maxPartialSnapshotSeconds: Double = 16.0
+            maxPartialSnapshotSeconds: Double = 18.0
         ) {
             self.enableLiveStreaming = enableLiveStreaming
             self.partialIntervalSeconds = partialIntervalSeconds
@@ -90,6 +90,9 @@ public final class DictationSessionEngine {
 
     public var onPhaseEvent: ((PhaseEvent) -> Void)?
     public var onUtteranceUpdate: ((UtteranceUpdate) -> Void)?
+    /// Optional hook allowing the host (e.g. macOS `TextInserter`) to settle queued clipboard/backspace
+    /// edits before `.final` reads editor context or the next queued utterance begins inserting.
+    public var waitForEditorIdle: (() async -> Void)?
     public var onASRCompleted: ((_ audioSeconds: Double, _ latencyMs: Int) -> Void)?
     public var onLog: ((String) -> Void)?
 
@@ -320,6 +323,7 @@ public final class DictationSessionEngine {
         let shouldPolish = shouldPolishProvider(afterHotwords)
 
         guard shouldPolish else {
+            await waitForEditorIdle?()
             onUtteranceUpdate?(UtteranceUpdate(
                 utteranceId: utteranceId,
                 stage: .final,
@@ -328,6 +332,7 @@ public final class DictationSessionEngine {
                 usedLLM: false,
                 asrLatencyMs: asrLatencyMs
             ))
+            await waitForEditorIdle?()
             return
         }
 
@@ -344,6 +349,7 @@ public final class DictationSessionEngine {
 
         let ready = await preparePolisherBeforeRun()
         guard ready else {
+            await waitForEditorIdle?()
             onUtteranceUpdate?(UtteranceUpdate(
                 utteranceId: utteranceId,
                 stage: .final,
@@ -352,6 +358,7 @@ public final class DictationSessionEngine {
                 usedLLM: false,
                 asrLatencyMs: asrLatencyMs
             ))
+            await waitForEditorIdle?()
             return
         }
 
@@ -360,6 +367,7 @@ public final class DictationSessionEngine {
         do {
             let outcome = try await polisher.polishWithGuardrails(trimmedASR)
             let dt = Int(Date().timeIntervalSince(t0) * 1000)
+            await waitForEditorIdle?()
             onUtteranceUpdate?(UtteranceUpdate(
                 utteranceId: utteranceId,
                 stage: .final,
@@ -371,9 +379,11 @@ public final class DictationSessionEngine {
                 asrLatencyMs: asrLatencyMs,
                 polishLatencyMs: dt
             ))
+            await waitForEditorIdle?()
         } catch {
             let dt = Int(Date().timeIntervalSince(t0) * 1000)
             onLog?("润色异常，保留原文：\(error.localizedDescription)")
+            await waitForEditorIdle?()
             onUtteranceUpdate?(UtteranceUpdate(
                 utteranceId: utteranceId,
                 stage: .final,
@@ -384,6 +394,7 @@ public final class DictationSessionEngine {
                 polishLatencyMs: dt,
                 polishError: error.localizedDescription
             ))
+            await waitForEditorIdle?()
         }
     }
 

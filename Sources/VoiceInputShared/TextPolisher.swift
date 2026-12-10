@@ -51,7 +51,7 @@ public struct PolisherConfig: Codable, Equatable, Sendable {
     /// Max characters per local LLM polish batch (0 disables splitting; splits prefer sentence endings).
     public var localMaxBatchChars: Int
 
-    public static let defaultLocalMaxBatchChars = 120
+    public static let defaultLocalMaxBatchChars = 80
 
     public init(
         enabled: Bool = false,
