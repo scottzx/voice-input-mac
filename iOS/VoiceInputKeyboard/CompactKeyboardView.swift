@@ -57,9 +57,9 @@ final class CompactKeyboardView: UIView {
     private var voiceDotPulsing = false
 
     private let candidateBar = UIView()
+    private let candidateRowStack = UIStackView()
     private let candidateBottomHairline = UIView()
     private let composingBadge = UIButton(type: .system)
-    private let candidateScrollClipView = TrailingFadeContainerView()
     private let candidateScrollView = UIScrollView()
     private let candidateStack = UIStackView()
     private let expandGridButton = UIButton(type: .system)
@@ -191,7 +191,7 @@ final class CompactKeyboardView: UIView {
         addSubview(topBar)
         topBar.addSubview(topRow)
 
-        // Candidate & Quick Punctuation Bar (44pt)
+        // Candidate & Quick Punctuation Bar (48pt, side-by-side layout so candidates are never covered)
         candidateBar.translatesAutoresizingMaskIntoConstraints = false
         candidateBar.backgroundColor = .clear
         addSubview(candidateBar)
@@ -200,48 +200,53 @@ final class CompactKeyboardView: UIView {
         candidateBottomHairline.translatesAutoresizingMaskIntoConstraints = false
         candidateBar.addSubview(candidateBottomHairline)
 
-        composingBadge.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        composingBadge.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         composingBadge.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
         composingBadge.backgroundColor = YiJieTheme.keyboardComposingBgUI
         composingBadge.layer.cornerRadius = 8
         composingBadge.layer.cornerCurve = .continuous
         composingBadge.layer.borderWidth = 1
         composingBadge.layer.borderColor = YiJieTheme.keyboardComposingBorderUI.cgColor
-        composingBadge.contentEdgeInsets = UIEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        composingBadge.contentEdgeInsets = UIEdgeInsets(top: 5, left: 9, bottom: 5, right: 9)
         composingBadge.addTarget(self, action: #selector(commitRawComposing), for: .touchUpInside)
         composingBadge.isHidden = true
         composingBadge.setContentHuggingPriority(.required, for: .horizontal)
         composingBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
-        composingBadge.translatesAutoresizingMaskIntoConstraints = false
-        candidateBar.addSubview(composingBadge)
-
-        candidateScrollClipView.backgroundColor = .clear
-        candidateScrollClipView.clipsToBounds = true
-        candidateScrollClipView.translatesAutoresizingMaskIntoConstraints = false
-        candidateBar.addSubview(candidateScrollClipView)
 
         candidateScrollView.showsHorizontalScrollIndicator = false
         candidateScrollView.alwaysBounceHorizontal = true
         candidateScrollView.clipsToBounds = true
-        candidateScrollView.translatesAutoresizingMaskIntoConstraints = false
-        candidateScrollClipView.addSubview(candidateScrollView)
+        candidateScrollView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        candidateScrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         candidateStack.axis = .horizontal
-        candidateStack.spacing = 6
+        candidateStack.spacing = 7
         candidateStack.alignment = .center
         candidateStack.translatesAutoresizingMaskIntoConstraints = false
         candidateScrollView.addSubview(candidateStack)
 
-        expandGridButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
+        expandGridButton.setImage(
+            UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)),
+            for: .normal
+        )
         expandGridButton.tintColor = YiJieTheme.keyboardTextMutedUI
         expandGridButton.addTarget(self, action: #selector(toggleCandidateGrid), for: .touchUpInside)
         expandGridButton.isHidden = true
-        expandGridButton.translatesAutoresizingMaskIntoConstraints = false
-        candidateBar.addSubview(expandGridButton)
+        expandGridButton.setContentHuggingPriority(.required, for: .horizontal)
+        expandGridButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        candidateRowStack.axis = .horizontal
+        candidateRowStack.spacing = 6
+        candidateRowStack.alignment = .center
+        candidateRowStack.translatesAutoresizingMaskIntoConstraints = false
+        candidateRowStack.addArrangedSubview(composingBadge)
+        candidateRowStack.addArrangedSubview(candidateScrollView)
+        candidateRowStack.addArrangedSubview(expandGridButton)
+        candidateBar.addSubview(candidateRowStack)
 
         // Key rows stack (4 spacious rows)
         keysStack.axis = .vertical
-        keysStack.spacing = 9
+        keysStack.spacing = 8
         keysStack.distribution = .fillEqually
         keysStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(keysStack)
@@ -283,30 +288,22 @@ final class CompactKeyboardView: UIView {
             candidateBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             candidateBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             candidateBar.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            candidateBar.heightAnchor.constraint(equalToConstant: 44),
+            candidateBar.heightAnchor.constraint(equalToConstant: 48),
 
             candidateBottomHairline.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor),
             candidateBottomHairline.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor),
             candidateBottomHairline.bottomAnchor.constraint(equalTo: candidateBar.bottomAnchor),
             candidateBottomHairline.heightAnchor.constraint(equalToConstant: 0.5),
 
-            composingBadge.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
-            composingBadge.centerYAnchor.constraint(equalTo: candidateBar.centerYAnchor),
+            candidateRowStack.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
+            candidateRowStack.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor, constant: -8),
+            candidateRowStack.topAnchor.constraint(equalTo: candidateBar.topAnchor),
+            candidateRowStack.bottomAnchor.constraint(equalTo: candidateBottomHairline.topAnchor),
 
-            expandGridButton.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor, constant: -6),
-            expandGridButton.centerYAnchor.constraint(equalTo: candidateBar.centerYAnchor),
+            candidateScrollView.heightAnchor.constraint(equalTo: candidateRowStack.heightAnchor),
+
             expandGridButton.widthAnchor.constraint(equalToConstant: 30),
-            expandGridButton.heightAnchor.constraint(equalToConstant: 30),
-
-            candidateScrollClipView.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
-            candidateScrollClipView.trailingAnchor.constraint(equalTo: expandGridButton.leadingAnchor, constant: -4),
-            candidateScrollClipView.topAnchor.constraint(equalTo: candidateBar.topAnchor),
-            candidateScrollClipView.bottomAnchor.constraint(equalTo: candidateBottomHairline.topAnchor),
-
-            candidateScrollView.leadingAnchor.constraint(equalTo: candidateScrollClipView.leadingAnchor),
-            candidateScrollView.trailingAnchor.constraint(equalTo: candidateScrollClipView.trailingAnchor),
-            candidateScrollView.topAnchor.constraint(equalTo: candidateScrollClipView.topAnchor),
-            candidateScrollView.bottomAnchor.constraint(equalTo: candidateScrollClipView.bottomAnchor),
+            expandGridButton.heightAnchor.constraint(equalToConstant: 32),
 
             candidateStack.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
             candidateStack.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
@@ -316,8 +313,8 @@ final class CompactKeyboardView: UIView {
 
             keysStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             keysStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            keysStack.topAnchor.constraint(equalTo: candidateBar.bottomAnchor, constant: 8),
-            keysStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            keysStack.topAnchor.constraint(equalTo: candidateBar.bottomAnchor, constant: 6),
+            keysStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
 
             candidateGridOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
             candidateGridOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -667,14 +664,15 @@ final class CompactKeyboardView: UIView {
         composingBadge.isHidden = !isComposing
         expandGridButton.isHidden = !(isComposing && currentCandidates.count > 5)
         expandGridButton.setImage(
-            UIImage(systemName: isCandidateGridExpanded ? "chevron.up" : "chevron.down"),
+            UIImage(
+                systemName: isCandidateGridExpanded ? "chevron.up" : "chevron.down",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+            ),
             for: .normal
         )
 
-        // Adjust scrollView leading inset dynamically when composingBadge is visible
-        let badgePadding: CGFloat = isComposing ? (composingBadge.intrinsicContentSize.width + 10) : 0
-        candidateScrollView.contentInset = UIEdgeInsets(top: 0, left: badgePadding, bottom: 0, right: 16)
-        candidateScrollView.setContentOffset(CGPoint(x: -badgePadding, y: 0), animated: false)
+        candidateScrollView.contentInset = .zero
+        candidateScrollView.setContentOffset(.zero, animated: false)
 
         if isComposing {
             for (index, cand) in currentCandidates.enumerated() {
@@ -689,14 +687,14 @@ final class CompactKeyboardView: UIView {
             for sym in quickSymbols {
                 let btn = UIButton(type: .system)
                 btn.setTitle(sym, for: .normal)
-                btn.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+                btn.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
                 btn.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
                 btn.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
                 btn.layer.cornerRadius = 8
                 btn.layer.cornerCurve = .continuous
                 btn.layer.borderWidth = 0.75
                 btn.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
-                btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
+                btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 7, bottom: 5, right: 7)
                 btn.accessibilityIdentifier = sym
                 btn.addTarget(self, action: #selector(quickPunctuationTapped(_:)), for: .touchUpInside)
                 candidateStack.addArrangedSubview(btn)
@@ -707,14 +705,14 @@ final class CompactKeyboardView: UIView {
     private func makeCandidateButton(_ candidate: PinyinCandidate, isTop: Bool, index: Int) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(candidate.text, for: .normal)
-        btn.titleLabel?.font = .systemFont(ofSize: 16, weight: isTop ? .semibold : .regular)
+        btn.titleLabel?.font = .systemFont(ofSize: 18, weight: isTop ? .semibold : .regular)
         btn.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
         btn.backgroundColor = isTop ? YiJieTheme.keyboardPrimaryKeyBgUI : YiJieTheme.keyboardIdlePillBgUI
         btn.layer.cornerRadius = 8
         btn.layer.cornerCurve = .continuous
         btn.layer.borderWidth = 0.75
         btn.layer.borderColor = (isTop ? YiJieTheme.keyboardPrimaryKeyBorderUI : YiJieTheme.keyboardKeyBorderUI).cgColor
-        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
         btn.tag = index
         btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
         return btn
@@ -948,43 +946,5 @@ final class CompactKeyboardView: UIView {
         cursorRightButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         collapseToVoiceButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         applyLayout(layout)
-    }
-}
-
-/// Transparent trailing-edge alpha fade container that works over `.clear` translucent system backdrops
-/// and keeps its mask frame synced with its own bounds (never clipping to `.zero`).
-private final class TrailingFadeContainerView: UIView {
-    private let fadeMask = CAGradientLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
-        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-        fadeMask.colors = [
-            UIColor.black.cgColor,
-            UIColor.black.cgColor,
-            UIColor.clear.cgColor,
-        ]
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard bounds.width > 24, bounds.height > 0 else {
-            layer.mask = nil
-            return
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fadeMask.frame = bounds
-        let fadeStart = max(0, (bounds.width - 16) / bounds.width)
-        fadeMask.locations = [0, NSNumber(value: Double(fadeStart)), 1]
-        if layer.mask !== fadeMask {
-            layer.mask = fadeMask
-        }
-        CATransaction.commit()
     }
 }

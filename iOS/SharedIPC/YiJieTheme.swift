@@ -13,6 +13,23 @@ public enum YiJieTheme {
         public static let pill: CGFloat = 999
     }
 
+    // MARK: - Typography Tokens (Unified font-size scale across Voice / Proofread / Settings)
+    public enum Typography {
+        public static let title: Font = .system(size: 17, weight: .semibold)
+        public static let metric: Font = .system(size: 20, weight: .bold).monospacedDigit()
+        public static let body: Font = .system(size: 15, weight: .regular)
+        public static let bodyMedium: Font = .system(size: 15, weight: .medium)
+        public static let bodySemibold: Font = .system(size: 15, weight: .semibold)
+        public static let secondary: Font = .system(size: 14, weight: .regular)
+        public static let secondarySemibold: Font = .system(size: 14, weight: .semibold)
+        public static let caption: Font = .system(size: 12, weight: .regular)
+        public static let captionMedium: Font = .system(size: 12, weight: .medium)
+        public static let captionSemibold: Font = .system(size: 12, weight: .semibold)
+        public static let pill: Font = .system(size: 11, weight: .semibold)
+        public static let mono: Font = .system(size: 13, weight: .regular, design: .monospaced)
+        public static let monoCaption: Font = .system(size: 11, weight: .regular, design: .monospaced)
+    }
+
     // MARK: - Color Helpers
     private static func uiHex(_ hex: UInt32, alpha: CGFloat = 1.0) -> UIColor {
         UIColor(

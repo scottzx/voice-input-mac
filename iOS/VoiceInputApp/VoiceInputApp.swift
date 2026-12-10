@@ -16,7 +16,10 @@ struct VoiceInputApp: App {
         navAppearance.titleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
 
         let navScrollEdge = UINavigationBarAppearance()
-        navScrollEdge.configureWithTransparentBackground()
+        navScrollEdge.configureWithOpaqueBackground()
+        navScrollEdge.backgroundColor = YiJieTheme.canvasUI
+        navScrollEdge.backgroundEffect = nil
+        navScrollEdge.shadowColor = .clear
         navScrollEdge.largeTitleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
         navScrollEdge.titleTextAttributes = [.foregroundColor: YiJieTheme.textPrimaryUI]
 
