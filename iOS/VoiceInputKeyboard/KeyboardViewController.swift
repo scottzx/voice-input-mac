@@ -9,9 +9,9 @@ final class KeyboardViewController: UIInputViewController {
     private enum Height {
         /// Compact single-row voice capsule bar (iOS appends its own ~55pt bottom bar on Face ID devices).
         static let voice: CGFloat = 52
-        /// Spacious full-height typing keyboard (42pt toolbar + 48pt candidate bar + 4 key rows)
-        /// with minimal bottom gap above Apple's native globe bar.
-        static let typing: CGFloat = 334
+        /// Balanced iOS-native typing keyboard (36pt toolbar + 42pt candidate bar + 4×44pt key rows with 11pt spacing)
+        /// matching native iOS letter key aspect ratio (~3:4) and candidate-to-key proportion (~1:1).
+        static let typing: CGFloat = 298
     }
 
     private let voiceBarView = VoiceBarView()

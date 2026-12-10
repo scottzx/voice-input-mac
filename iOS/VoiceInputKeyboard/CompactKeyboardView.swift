@@ -125,7 +125,7 @@ final class CompactKeyboardView: UIView {
         addSubview(topHairline)
 
         // In-place voice dictation button with small live status indicator light
-        voiceToggleButton.layer.cornerRadius = 15
+        voiceToggleButton.layer.cornerRadius = 14
         voiceToggleButton.layer.cornerCurve = .continuous
         voiceToggleButton.layer.borderWidth = 1
         voiceToggleButton.addTarget(self, action: #selector(toggleInPlaceVoice), for: .touchUpInside)
@@ -159,7 +159,7 @@ final class CompactKeyboardView: UIView {
             voiceInner.leadingAnchor.constraint(equalTo: voiceToggleButton.leadingAnchor, constant: 10),
             voiceInner.trailingAnchor.constraint(equalTo: voiceToggleButton.trailingAnchor, constant: -10),
             voiceInner.centerYAnchor.constraint(equalTo: voiceToggleButton.centerYAnchor),
-            voiceToggleButton.heightAnchor.constraint(equalToConstant: 30),
+            voiceToggleButton.heightAnchor.constraint(equalToConstant: 28),
         ])
         refreshVoiceButtonAppearance()
 
@@ -244,9 +244,9 @@ final class CompactKeyboardView: UIView {
         candidateRowStack.addArrangedSubview(expandGridButton)
         candidateBar.addSubview(candidateRowStack)
 
-        // Key rows stack (4 spacious rows)
+        // Key rows stack (4 balanced iOS-native rows: ~44pt tall with 11pt vertical breathing room)
         keysStack.axis = .vertical
-        keysStack.spacing = 8
+        keysStack.spacing = 11
         keysStack.distribution = .fillEqually
         keysStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(keysStack)
@@ -272,23 +272,23 @@ final class CompactKeyboardView: UIView {
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             topBar.topAnchor.constraint(equalTo: topHairline.bottomAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 42),
+            topBar.heightAnchor.constraint(equalToConstant: 36),
 
             topRow.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 8),
             topRow.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -8),
             topRow.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
-            cursorLeftButton.widthAnchor.constraint(equalToConstant: 32),
-            cursorLeftButton.heightAnchor.constraint(equalToConstant: 30),
-            cursorRightButton.widthAnchor.constraint(equalToConstant: 32),
-            cursorRightButton.heightAnchor.constraint(equalToConstant: 30),
-            collapseToVoiceButton.widthAnchor.constraint(equalToConstant: 32),
-            collapseToVoiceButton.heightAnchor.constraint(equalToConstant: 30),
+            cursorLeftButton.widthAnchor.constraint(equalToConstant: 30),
+            cursorLeftButton.heightAnchor.constraint(equalToConstant: 28),
+            cursorRightButton.widthAnchor.constraint(equalToConstant: 30),
+            cursorRightButton.heightAnchor.constraint(equalToConstant: 28),
+            collapseToVoiceButton.widthAnchor.constraint(equalToConstant: 30),
+            collapseToVoiceButton.heightAnchor.constraint(equalToConstant: 28),
 
             candidateBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             candidateBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             candidateBar.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            candidateBar.heightAnchor.constraint(equalToConstant: 48),
+            candidateBar.heightAnchor.constraint(equalToConstant: 42),
 
             candidateBottomHairline.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor),
             candidateBottomHairline.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor),
@@ -302,8 +302,8 @@ final class CompactKeyboardView: UIView {
 
             candidateScrollView.heightAnchor.constraint(equalTo: candidateRowStack.heightAnchor),
 
-            expandGridButton.widthAnchor.constraint(equalToConstant: 30),
-            expandGridButton.heightAnchor.constraint(equalToConstant: 32),
+            expandGridButton.widthAnchor.constraint(equalToConstant: 28),
+            expandGridButton.heightAnchor.constraint(equalToConstant: 30),
 
             candidateStack.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
             candidateStack.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
@@ -311,10 +311,10 @@ final class CompactKeyboardView: UIView {
             candidateStack.bottomAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.bottomAnchor),
             candidateStack.heightAnchor.constraint(equalTo: candidateScrollView.frameLayoutGuide.heightAnchor),
 
-            keysStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            keysStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            keysStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+            keysStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
             keysStack.topAnchor.constraint(equalTo: candidateBar.bottomAnchor, constant: 6),
-            keysStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            keysStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
 
             candidateGridOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
             candidateGridOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -558,13 +558,13 @@ final class CompactKeyboardView: UIView {
             let container = UIView()
             let h = UIStackView()
             h.axis = .horizontal
-            h.spacing = 5
+            h.spacing = 6
             h.alignment = .fill
             h.distribution = .fill
             h.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(h)
 
-            let horizontalInset: CGFloat = (rowIndex == 1 && row.count == 9) ? 14 : 0
+            let horizontalInset: CGFloat = (rowIndex == 1 && row.count == 9) ? 18 : 0
             NSLayoutConstraint.activate([
                 h.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: horizontalInset),
                 h.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -horizontalInset),
@@ -608,7 +608,7 @@ final class CompactKeyboardView: UIView {
             button.layer.borderWidth = 0.5
             button.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         }
-        button.layer.cornerRadius = YiJieTheme.Radius.control
+        button.layer.cornerRadius = 9
         button.layer.cornerCurve = .continuous
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOffset = CGSize(width: 0, height: 1)
@@ -617,11 +617,11 @@ final class CompactKeyboardView: UIView {
 
         let fontSize: CGFloat
         if spec.id == "space" || spec.id == "return" || spec.id == "123" || spec.id == "backText" || spec.id == "'" || spec.id == "lang" {
-            fontSize = 14
+            fontSize = 15
         } else {
-            fontSize = 18
+            fontSize = 21
         }
-        button.titleLabel?.font = .systemFont(ofSize: fontSize, weight: spec.style == .primary ? .semibold : .medium)
+        button.titleLabel?.font = .systemFont(ofSize: fontSize, weight: spec.style == .primary ? .semibold : .regular)
         button.titleLabel?.adjustsFontSizeToFitWidth = true
         button.titleLabel?.minimumScaleFactor = 0.78
         button.titleLabel?.lineBreakMode = .byClipping
@@ -676,7 +676,17 @@ final class CompactKeyboardView: UIView {
 
         if isComposing {
             for (index, cand) in currentCandidates.enumerated() {
-                let btn = makeCandidateButton(cand, isTop: index == 0, index: index)
+                if index > 1 {
+                    let divider = UIView()
+                    divider.backgroundColor = YiJieTheme.keyboardBarHairlineUI
+                    divider.translatesAutoresizingMaskIntoConstraints = false
+                    NSLayoutConstraint.activate([
+                        divider.widthAnchor.constraint(equalToConstant: 0.75),
+                        divider.heightAnchor.constraint(equalToConstant: 18),
+                    ])
+                    candidateStack.addArrangedSubview(divider)
+                }
+                let btn = makeCandidateButton(cand, isTop: index == 0, index: index, inGrid: false)
                 candidateStack.addArrangedSubview(btn)
             }
             if isCandidateGridExpanded {
@@ -694,7 +704,7 @@ final class CompactKeyboardView: UIView {
                 btn.layer.cornerCurve = .continuous
                 btn.layer.borderWidth = 0.75
                 btn.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
-                btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 7, bottom: 5, right: 7)
+                btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
                 btn.accessibilityIdentifier = sym
                 btn.addTarget(self, action: #selector(quickPunctuationTapped(_:)), for: .touchUpInside)
                 candidateStack.addArrangedSubview(btn)
@@ -702,17 +712,27 @@ final class CompactKeyboardView: UIView {
         }
     }
 
-    private func makeCandidateButton(_ candidate: PinyinCandidate, isTop: Bool, index: Int) -> UIButton {
+    private func makeCandidateButton(_ candidate: PinyinCandidate, isTop: Bool, index: Int, inGrid: Bool = false) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(candidate.text, for: .normal)
         btn.titleLabel?.font = .systemFont(ofSize: 18, weight: isTop ? .semibold : .regular)
         btn.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
-        btn.backgroundColor = isTop ? YiJieTheme.keyboardPrimaryKeyBgUI : YiJieTheme.keyboardIdlePillBgUI
+        if isTop {
+            btn.backgroundColor = YiJieTheme.keyboardPrimaryKeyBgUI
+            btn.layer.borderWidth = 0.75
+            btn.layer.borderColor = YiJieTheme.keyboardPrimaryKeyBorderUI.cgColor
+        } else if inGrid {
+            btn.backgroundColor = YiJieTheme.keyboardIdlePillBgUI
+            btn.layer.borderWidth = 0.75
+            btn.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
+        } else {
+            btn.backgroundColor = .clear
+            btn.layer.borderWidth = 0
+            btn.layer.borderColor = UIColor.clear.cgColor
+        }
         btn.layer.cornerRadius = 8
         btn.layer.cornerCurve = .continuous
-        btn.layer.borderWidth = 0.75
-        btn.layer.borderColor = (isTop ? YiJieTheme.keyboardPrimaryKeyBorderUI : YiJieTheme.keyboardKeyBorderUI).cgColor
-        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
         btn.tag = index
         btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
         return btn
@@ -731,7 +751,7 @@ final class CompactKeyboardView: UIView {
                 let candIdx = idx + offset
                 if candIdx < currentCandidates.count {
                     let cand = currentCandidates[candIdx]
-                    let btn = makeCandidateButton(cand, isTop: candIdx == 0, index: candIdx)
+                    let btn = makeCandidateButton(cand, isTop: candIdx == 0, index: candIdx, inGrid: true)
                     btn.heightAnchor.constraint(equalToConstant: 40).isActive = true
                     row.addArrangedSubview(btn)
                 } else {

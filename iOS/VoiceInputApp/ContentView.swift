@@ -136,6 +136,7 @@ private struct VoiceHomeTab: View {
             .navigationBarTitleDisplayMode(.inline)
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .yiJieCompactTopListMargin()
             .yiJieNavigationBarBackground()
             .background(YiJieTheme.canvas)
         }
@@ -465,6 +466,7 @@ private struct ProofreadTab: View {
             .navigationBarTitleDisplayMode(.inline)
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .yiJieCompactTopListMargin()
             .yiJieNavigationBarBackground()
             .background(YiJieTheme.canvas)
             .toolbar {
@@ -1145,6 +1147,17 @@ private struct AddHotwordSheet: View {
 }
 
 private extension View {
+    /// Removes the extra ~35pt insetGrouped phantom header gap on tabs whose first Section has no header,
+    /// matching the crisp top spacing of the Settings tab.
+    @ViewBuilder
+    func yiJieCompactTopListMargin() -> some View {
+        if #available(iOS 17.0, *) {
+            contentMargins(.top, 8, for: .scrollContent)
+        } else {
+            self
+        }
+    }
+
     func yiJieNavigationBarBackground() -> some View {
         toolbarBackground(YiJieTheme.canvas, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
