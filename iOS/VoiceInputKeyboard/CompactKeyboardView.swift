@@ -31,15 +31,27 @@ final class CompactKeyboardView: UIView {
     // Offline Pinyin composing state (lazy-loaded on first Pinyin use to keep startup instant)
     private lazy var pinyinEngine: PinyinEngine = {
         let engine = PinyinEngine.loadBundled(bundle: Bundle(for: CompactKeyboardView.self))
-        if let saved = VoiceInputAppGroup.sharedDefaults.dictionary(forKey: Self.userFreqKey) as? [String: Int] {
-            engine.loadUserFrequency(saved)
+        let store = Self.personalLexiconDefaults
+        if let savedFreq = store.dictionary(forKey: Self.userFreqKey) as? [String: Int] {
+            engine.loadUserFrequency(savedFreq)
+        }
+        if let savedPhrases = store.dictionary(forKey: Self.userPhrasesKey) as? [String: [String]] {
+            engine.loadUserPhrases(savedPhrases)
         }
         return engine
     }()
     private static let userFreqKey = "ios.pinyinUserFreq"
+    private static let userPhrasesKey = "ios.pinyinUserPhrases"
+    private static var personalLexiconDefaults: UserDefaults {
+        VoiceInputAppGroup.sharedDefaults
+    }
     private var composingInput = ""
     private var currentCandidates: [PinyinCandidate] = []
     private var isCandidateGridExpanded = false
+    // Tracks multi-tap composition pieces within one pinyin session to auto-learn personal phrases (造词).
+    private var sessionSyllables: [String] = []
+    private var sessionCommittedText = ""
+    private var sessionPieceCount = 0
 
     private let topBar = UIView()
     private let voiceToggleButton = UIButton(type: .system)
@@ -102,7 +114,20 @@ final class CompactKeyboardView: UIView {
         currentCandidates = []
         isCandidateGridExpanded = false
         candidateGridOverlay.isHidden = true
+        resetLearningSession()
         refreshCandidateStrip()
+    }
+
+    private func resetLearningSession() {
+        sessionSyllables.removeAll(keepingCapacity: true)
+        sessionCommittedText = ""
+        sessionPieceCount = 0
+    }
+
+    private func persistPersonalLexicon() {
+        let store = Self.personalLexiconDefaults
+        store.set(pinyinEngine.exportUserFrequency(), forKey: Self.userFreqKey)
+        store.set(pinyinEngine.exportUserPhrases(), forKey: Self.userPhrasesKey)
     }
 
     func setFullAccessHintVisible(_ visible: Bool) {
@@ -738,21 +763,51 @@ final class CompactKeyboardView: UIView {
     private func selectCandidate(_ candidate: PinyinCandidate) {
         lightImpact.impactOccurred()
         delegate?.compactKeyboardInsertText(candidate.text)
-        if !candidate.isFallbackASCII {
-            pinyinEngine.recordSelection(candidate.text)
-            VoiceInputAppGroup.sharedDefaults.set(pinyinEngine.exportUserFrequency(), forKey: Self.userFreqKey)
-        }
 
         let consumed = min(candidate.consumedCount, composingInput.count)
+        let consumedRaw = String(composingInput.prefix(consumed))
         let remaining = String(composingInput.dropFirst(consumed))
+
+        if !candidate.isFallbackASCII {
+            let seg = pinyinEngine.segment(consumedRaw)
+            if seg.remainder.isEmpty && seg.syllables.count == candidate.text.count {
+                if candidate.text.count >= 2 {
+                    pinyinEngine.learnUserPhrase(syllables: seg.syllables, phrase: candidate.text)
+                } else {
+                    pinyinEngine.recordSelection(candidate.text)
+                }
+                sessionSyllables.append(contentsOf: seg.syllables)
+                sessionCommittedText.append(candidate.text)
+                sessionPieceCount += 1
+            } else {
+                pinyinEngine.recordSelection(candidate.text)
+                resetLearningSession()
+            }
+        } else {
+            resetLearningSession()
+        }
+
         composingInput = remaining
         isCandidateGridExpanded = false
         candidateGridOverlay.isHidden = true
 
         if composingInput.isEmpty {
+            if sessionPieceCount >= 2,
+               sessionCommittedText.count >= 2,
+               sessionCommittedText.count <= 8,
+               sessionSyllables.count == sessionCommittedText.count {
+                pinyinEngine.learnUserPhrase(syllables: sessionSyllables, phrase: sessionCommittedText)
+            }
+            resetLearningSession()
+            if !candidate.isFallbackASCII {
+                persistPersonalLexicon()
+            }
             currentCandidates = []
             refreshCandidateStrip()
         } else {
+            if !candidate.isFallbackASCII {
+                persistPersonalLexicon()
+            }
             updatePinyinQuery()
         }
     }

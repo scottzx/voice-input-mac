@@ -36,15 +36,17 @@ public final class PinyinEngine: @unchecked Sendable {
     private let syllableToChars: [String: [String]]
     private let validSyllables: Set<String>
     private let sortedSyllables: [String]
-    private let exactKeyToPhrases: [String: [String]]
-    private let compactToPhrases: [String: [(sylKey: String, phrase: String)]]
-    private let initialsToPhrases: [String: [String]]
-    private let allPhrases: [(syls: [String], compact: String, phrase: String)]
-    private let fuzzyKeyToPhrases: [String: [(syls: [String], phrase: String)]]
+    private var exactKeyToPhrases: [String: [String]]
+    private var compactToPhrases: [String: [(sylKey: String, phrase: String)]]
+    private var initialsToPhrases: [String: [String]]
+    private var allPhrases: [(syls: [String], compact: String, phrase: String)]
+    private var fuzzyKeyToPhrases: [String: [(syls: [String], phrase: String)]]
     private let fuzzyBucketToSyllables: [String: [String]]
 
     private var userFrequency: [String: Int] = [:]
-    private let maxTrackedFrequency = 256
+    private var userPhrases: [String: [String]] = [:]
+    private let maxTrackedFrequency = 512
+    private let maxTrackedUserPhrases = 512
 
     public init(tsvContent: String) {
         var s2c: [String: [String]] = [:]
@@ -144,8 +146,55 @@ public final class PinyinEngine: @unchecked Sendable {
         userFrequency
     }
 
+    public func loadUserPhrases(_ saved: [String: [String]]) {
+        for (rawKey, words) in saved {
+            let syls = rawKey.lowercased().split(separator: "'").map(String.init).filter { !$0.isEmpty }
+            guard syls.count >= 2 else { continue }
+            let key = syls.joined(separator: "'")
+            for word in words {
+                guard word.count == syls.count, containsHanzi(word) else { continue }
+                if !(userPhrases[key]?.contains(word) ?? false) {
+                    userPhrases[key, default: []].append(word)
+                }
+                indexPhrase(syls: syls, phrase: word)
+            }
+        }
+        trimUserPhrasesIfNeeded()
+    }
+
+    public func exportUserPhrases() -> [String: [String]] {
+        userPhrases
+    }
+
+    /// Learns a personal multi-character phrase (e.g. user-typed idioms, names, project terms,
+    /// or multi-tap composed words) into the live indexes and boosts its personal frequency.
+    public func learnUserPhrase(syllables: [String], phrase: String) {
+        let cleanedSyls = syllables
+            .map { $0.lowercased().filter { $0.isASCII && $0.isLetter } }
+            .filter { !$0.isEmpty }
+        guard cleanedSyls.count >= 2,
+              cleanedSyls.count <= 10,
+              phrase.count == cleanedSyls.count,
+              containsHanzi(phrase) else {
+            return
+        }
+        let key = cleanedSyls.joined(separator: "'")
+        if !(userPhrases[key]?.contains(phrase) ?? false) {
+            userPhrases[key, default: []].append(phrase)
+            trimUserPhrasesIfNeeded()
+        }
+        indexPhrase(syls: cleanedSyls, phrase: phrase)
+        recordSelection(phrase)
+    }
+
+    public func learnUserPhrase(rawPinyin: String, phrase: String) {
+        let (syls, rem) = segment(rawPinyin)
+        guard rem.isEmpty, syls.count == phrase.count else { return }
+        learnUserPhrase(syllables: syls, phrase: phrase)
+    }
+
     public func recordSelection(_ text: String) {
-        guard !text.isEmpty, text.unicodeScalars.contains(where: { $0.value >= 0x4E00 && $0.value <= 0x9FFF }) else {
+        guard !text.isEmpty, containsHanzi(text) else {
             return
         }
         userFrequency[text, default: 0] += 1
@@ -153,6 +202,46 @@ public final class PinyinEngine: @unchecked Sendable {
             let trimmed = userFrequency.sorted { $0.value > $1.value }.prefix(maxTrackedFrequency)
             userFrequency = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.key, $0.value) })
         }
+    }
+
+    private func containsHanzi(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
+    }
+
+    private func indexPhrase(syls: [String], phrase: String) {
+        let key = syls.joined(separator: "'")
+        if !(exactKeyToPhrases[key]?.contains(phrase) ?? false) {
+            exactKeyToPhrases[key, default: []].append(phrase)
+        }
+        let joined = syls.joined()
+        if !(compactToPhrases[joined]?.contains(where: { $0.phrase == phrase }) ?? false) {
+            compactToPhrases[joined, default: []].append((key, phrase))
+        }
+        let initKey = syls.compactMap { $0.first.map(String.init) }.joined()
+        if initKey.count >= 2, !(initialsToPhrases[initKey]?.contains(phrase) ?? false) {
+            initialsToPhrases[initKey, default: []].append(phrase)
+        }
+        let fuzzyKey = syls.map(Self.fuzzyCanonical).joined(separator: "'")
+        if !(fuzzyKeyToPhrases[fuzzyKey]?.contains(where: { $0.phrase == phrase && $0.syls == syls }) ?? false) {
+            fuzzyKeyToPhrases[fuzzyKey, default: []].append((syls, phrase))
+        }
+        if !allPhrases.contains(where: { $0.phrase == phrase && $0.syls == syls }) {
+            allPhrases.append((syls, joined, phrase))
+        }
+    }
+
+    private func trimUserPhrasesIfNeeded() {
+        let total = userPhrases.values.reduce(0) { $0 + $1.count }
+        guard total > maxTrackedUserPhrases else { return }
+        let flattened = userPhrases.flatMap { key, words in
+            words.map { (key: key, word: $0, freq: userFrequency[$0] ?? 0) }
+        }
+        let kept = flattened.sorted { $0.freq > $1.freq }.prefix(maxTrackedUserPhrases)
+        var rebuilt: [String: [String]] = [:]
+        for item in kept {
+            rebuilt[item.key, default: []].append(item.word)
+        }
+        userPhrases = rebuilt
     }
 
     /// Segments raw lowercase input (allowing explicit `'` separators) into valid Mandarin
@@ -458,7 +547,7 @@ public final class PinyinEngine: @unchecked Sendable {
         }
 
         for i in 0..<n where !dp[i].isEmpty {
-            let maxSpan = min(4, n - i)
+            let maxSpan = min(5, n - i)
             var matchedExactPhrase = false
             for span in stride(from: maxSpan, through: 2, by: -1) {
                 let slice = Array(syllables[i..<(i + span)])
