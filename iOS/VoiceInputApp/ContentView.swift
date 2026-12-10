@@ -1152,7 +1152,7 @@ private extension View {
     @ViewBuilder
     func yiJieCompactTopListMargin() -> some View {
         if #available(iOS 17.0, *) {
-            contentMargins(.top, 8, for: .scrollContent)
+            contentMargins(.top, 12, for: .scrollContent)
         } else {
             self
         }

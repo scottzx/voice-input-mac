@@ -16,7 +16,6 @@ protocol VoiceBarViewDelegate: AnyObject {
 final class VoiceBarView: UIView {
     weak var delegate: VoiceBarViewDelegate?
 
-    private let topHairline = UIView()
     private let typingButton = UIButton(type: .system)
     private let globeButton = UIButton(type: .system)
     private let dictationButton = UIButton(type: .system)
@@ -49,10 +48,6 @@ final class VoiceBarView: UIView {
 
     private func setup() {
         backgroundColor = .clear
-
-        topHairline.backgroundColor = YiJieTheme.keyboardBarHairlineUI
-        topHairline.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topHairline)
 
         typingButton.setImage(UIImage(systemName: "keyboard"), for: .normal)
         typingButton.tintColor = YiJieTheme.keyboardTextPrimaryUI
@@ -167,13 +162,9 @@ final class VoiceBarView: UIView {
         accessBanner.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            topHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
-            topHairline.topAnchor.constraint(equalTo: topAnchor),
-            topHairline.heightAnchor.constraint(equalToConstant: 1),
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            row.topAnchor.constraint(equalTo: topHairline.bottomAnchor, constant: 3),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             dictationButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
             accessBanner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
