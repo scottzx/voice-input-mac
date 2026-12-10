@@ -116,10 +116,10 @@ final class VoiceBarView: UIView {
             dictationButton.heightAnchor.constraint(equalToConstant: 40),
         ])
 
-        configureBadge(polishButton, title: "润")
+        configureIconBadge(polishButton, systemName: "sparkles", accessibilityLabel: "AI 润色")
         polishButton.addTarget(self, action: #selector(tapPolish), for: .touchUpInside)
 
-        configureBadge(restoreButton, title: "原")
+        configureIconBadge(restoreButton, systemName: "arrow.uturn.backward", accessibilityLabel: "还原识别原文")
         restoreButton.addTarget(self, action: #selector(tapRestore), for: .touchUpInside)
         restoreButton.isHidden = true
         updateRestoreBadge()
@@ -183,19 +183,21 @@ final class VoiceBarView: UIView {
         updatePolishBadge()
     }
 
-    private func configureBadge(_ button: UIButton, title: String) {
+    private func configureIconBadge(_ button: UIButton, systemName: String, accessibilityLabel: String) {
         var config = UIButton.Configuration.filled()
-        config.title = title
+        config.image = UIImage(systemName: systemName)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         config.baseBackgroundColor = YiJieTheme.keyboardPolishOffBgUI
         config.baseForegroundColor = YiJieTheme.keyboardPolishOffFgUI
         config.cornerStyle = .capsule
-        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 12, weight: .bold)
-            return out
-        }
+        config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 7, bottom: 7, trailing: 7)
         button.configuration = config
+        button.accessibilityLabel = accessibilityLabel
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 32),
+            button.heightAnchor.constraint(equalToConstant: 32),
+        ])
     }
 
     func setShowsGlobe(_ shows: Bool) {
@@ -308,6 +310,7 @@ final class VoiceBarView: UIView {
         config.background.strokeColor = polishEnabled ? YiJieTheme.keyboardPolishOnBorderUI : YiJieTheme.keyboardPolishOffBorderUI
         config.background.strokeWidth = 1
         polishButton.configuration = config
+        polishButton.accessibilityValue = polishEnabled ? "已开启" : "已关闭"
         polishButton.alpha = 1
     }
 
