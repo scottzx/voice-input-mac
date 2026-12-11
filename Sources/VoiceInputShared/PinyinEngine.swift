@@ -27,6 +27,8 @@ public struct PinyinCandidate: Equatable, Sendable {
 /// - Multi-word continuous 简拼 initials composition (`wmxz` -> `我们现在`)
 /// - Partial prefix selection (tap `你好` during `nihaoma` -> commits `你好`, keeps `ma`)
 /// - Lightweight MRU/frequency learning for personalized candidate ranking
+/// - Complete homophone coverage for a single typed syllable (every character of that syllable
+///   stays selectable, so rare characters such as 赋 under "fu" are never truncated away)
 public final class PinyinEngine: @unchecked Sendable {
     public struct QueryResult: Equatable, Sendable {
         public let displayPinyin: String
@@ -393,9 +395,16 @@ public final class PinyinEngine: @unchecked Sendable {
             }
         }
 
+        // A single typed syllable owns the whole candidate budget: its homophone list must stay
+        // complete, otherwise rare characters (e.g. 赋 under "fu") can never be reached.
+        let isSingleSyllable = syllables.count == 1 && remainder.isEmpty
+
         // 6. Leading syllable single-character candidates (exact top chars, then fuzzy neighbors, then remaining exact)
+        //    A single syllable can carry 50+ homophones (e.g. "ji" -> 56 characters), so for a
+        //    single-syllable input the exact homophone list is never truncated: otherwise rare
+        //    characters such as 赋 ("fu") would be impossible to select.
         if let firstSyl = syllables.first {
-            let consumed = (syllables.count == 1 && remainder.isEmpty)
+            let consumed = isSingleSyllable
                 ? fullConsumed
                 : consumedLength(in: rawInput, forSyllables: [firstSyl])
             let exactChars = sortByUserFrequency(syllableToChars[firstSyl] ?? [])
@@ -403,7 +412,7 @@ public final class PinyinEngine: @unchecked Sendable {
             let leadingExactCount = min(8, exactChars.count)
             for ch in exactChars.prefix(leadingExactCount) {
                 appendCandidate(ch, consumed: consumed)
-                if results.count >= limit - 1 { break }
+                if !isSingleSyllable, results.count >= limit - 1 { break }
             }
             if results.count < limit - 1 {
                 for ch in sortByUserFrequency(fuzzyChars) {
@@ -411,10 +420,10 @@ public final class PinyinEngine: @unchecked Sendable {
                     if results.count >= limit - 1 { break }
                 }
             }
-            if results.count < limit - 1 && exactChars.count > leadingExactCount {
+            if exactChars.count > leadingExactCount {
                 for ch in exactChars.dropFirst(leadingExactCount) {
                     appendCandidate(ch, consumed: consumed)
-                    if results.count >= limit - 1 { break }
+                    if !isSingleSyllable, results.count >= limit - 1 { break }
                 }
             }
         } else if !remainder.isEmpty {
@@ -432,7 +441,9 @@ public final class PinyinEngine: @unchecked Sendable {
             appendCandidate(rawASCII, consumed: fullConsumed, isFallback: true)
         }
 
-        if results.count > limit {
+        // Single-syllable input keeps its complete homophone list (see step 6); every other
+        // input is capped at `limit`.
+        if !isSingleSyllable, results.count > limit {
             results = Array(results.prefix(limit))
         }
         return QueryResult(displayPinyin: displayPinyin, candidates: results)
