@@ -2,14 +2,17 @@ import XCTest
 @testable import VoiceInputShared
 
 final class PinyinEngineTests: XCTestCase {
-    private func makeBundledEngine() throws -> PinyinEngine {
+    private func bundledLexiconText() throws -> String {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let tsvURL = root.appendingPathComponent("iOS/VoiceInputKeyboard/pinyin_lexicon.tsv")
-        let content = try String(contentsOf: tsvURL, encoding: .utf8)
-        return PinyinEngine(tsvContent: content)
+        return try String(contentsOf: tsvURL, encoding: .utf8)
+    }
+
+    private func makeBundledEngine() throws -> PinyinEngine {
+        PinyinEngine(tsvContent: try bundledLexiconText())
     }
 
     func testSegmentsMandarinSyllablesAndExplicitApostrophe() throws {
@@ -171,5 +174,56 @@ final class PinyinEngineTests: XCTestCase {
         XCTAssertEqual(restored.query("beijingkaoya").candidates.first?.text, "北京烤鸭")
         XCTAssertEqual(restored.query("beijingkaoy").candidates.first?.text, "北京烤鸭")
         XCTAssertEqual(restored.query("bjky").candidates.first?.text, "北京烤鸭")
+    }
+
+    func testKeepsRareHomophonesReachableAndAddsCommonPhrases() throws {
+        let engine = try makeBundledEngine()
+
+        // User repro: 赋 (天赋) must stay reachable from the "fu" syllable — the candidate
+        // budget used to truncate the homophone list right before it.
+        let fu = engine.query("fu")
+        XCTAssertTrue(
+            fu.candidates.contains(where: { $0.text == "赋" }),
+            "赋 unreachable from 'fu': \(fu.candidates.map(\.text))"
+        )
+
+        // 天赋 is a common word -> top exact candidate for full pinyin and 简拼 initials
+        XCTAssertEqual(engine.query("tianfu").candidates.first?.text, "天赋")
+        XCTAssertEqual(engine.query("tian'fu").candidates.first?.text, "天赋")
+        XCTAssertTrue(engine.query("tf").candidates.prefix(3).contains(where: { $0.text == "天赋" }))
+    }
+
+    func testEveryCharacterOfASyllableStaysReachable() throws {
+        let engine = try makeBundledEngine()
+
+        var charsBySyllable: [String: [String]] = [:]
+        for line in try bundledLexiconText().split(separator: "\n") where line.hasPrefix("C\t") {
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            if parts.count >= 3 {
+                charsBySyllable[String(parts[1])] = parts[2].map(String.init)
+            }
+        }
+
+        // The widest homophone sets in the lexicon ("ji" carries 105 characters) must not be
+        // truncated, otherwise half of the Chinese characters stay unselectable.
+        for syl in ["fu", "ji", "yi", "shi", "ga"] {
+            let expected = charsBySyllable[syl] ?? []
+            XCTAssertFalse(expected.isEmpty, "no lexicon entry for '\(syl)'")
+            let candidates = Set(engine.query(syl).candidates.map(\.text))
+            let missing = expected.filter { !candidates.contains($0) }
+            XCTAssertTrue(missing.isEmpty, "characters unreachable for '\(syl)': \(missing)")
+        }
+    }
+
+    func testLexiconCoversCommonSecondLevelCharacters() throws {
+        let engine = try makeBundledEngine()
+
+        // GB2312 Level-2 characters that a speaker reaches for daily were missing before.
+        for (input, character) in [("ga", "尬"), ("da", "哒"), ("yi", "咦"), ("lei", "嘞")] {
+            XCTAssertTrue(
+                engine.query(input).candidates.contains(where: { $0.text == character }),
+                "\(character) unreachable from '\(input)'"
+            )
+        }
     }
 }

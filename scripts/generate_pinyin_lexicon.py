@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate compact offline Pinyin lexicon (iOS/VoiceInputKeyboard/pinyin_lexicon.tsv).
 
-Uses macOS Foundation CFStringTransform on standard GB2312 Level-1 Simplified Chinese
-characters + frequency prioritization + curated daily/work/tech/editing phrases so the
-iOS Keyboard Extension stays lightweight (~60 KB on disk, < 2 MB RAM) with zero external
-or proprietary dictionary dependencies.
+Uses macOS Foundation CFStringTransform on the full GB2312 Simplified Chinese character set
+(Level-1 + Level-2, 6,763 characters) + frequency prioritization + curated daily/work/tech/editing
+phrases so the iOS Keyboard Extension stays lightweight (~80 KB on disk, < 2 MB RAM) with zero
+external or proprietary dictionary dependencies.
 """
 
 from __future__ import annotations
@@ -491,6 +491,68 @@ AUTO_PINYIN_WORDS: list[str] = [
     "右侧", "中间", "空白", "留白", "冗余", "紧凑", "宽松", "清晰", "模糊", "通透", "柔和", "突兀",
 ]
 
+# Common everyday words that the curated lists above still missed.
+# User-driven addition (2026-12-11): spoken Chinese words a voice-input user reaches for daily —
+# notably 天赋 and other words whose characters were previously unreachable or unlisted.
+COMMON_WORDS: list[str] = [
+    # 能力 / 素质 / 性格
+    "天赋", "才华", "禀赋", "潜能", "素质", "修养", "涵养", "胸襟", "情怀", "格局", "视野", "悟性",
+    "智力", "体力", "精力", "毅力", "定力", "魅力", "吸引力", "感染力", "表现力", "行动力", "执行力",
+    "创造力", "想象力", "记忆力", "专注力", "判断力", "决策力", "领导力", "沟通力", "表达力", "责任心",
+    "上进心", "好奇心", "自信心", "性格", "情绪", "心态", "态度", "立场", "观点", "主见", "原则",
+    "底线", "分寸", "尺度", "界限", "共识", "天赋异禀", "厚积薄发",
+    # 情绪 / 性格 / 状态
+    "温柔", "善良", "诚实", "真诚", "坦率", "谦虚", "自信", "骄傲", "懒惰", "勤奋", "固执", "乐观",
+    "悲观", "敏感", "沉稳", "冲动", "谨慎", "幽默", "有趣", "难忘", "感动", "感激", "委屈", "遗憾",
+    "羡慕", "嫉妒", "尴尬", "焦虑", "平静", "兴奋", "疲惫", "放松", "紧张", "安心", "踏实", "充实",
+    "迷茫", "坚定", "犹豫", "在意", "介意", "释怀", "投入", "专注",
+    # 目标 / 价值 / 思考
+    "意义", "价值", "使命", "责任", "担当", "追求", "理想", "梦想", "未来", "现状", "阶段", "关键",
+    "难点", "特征", "性质", "属性", "指标", "策略", "方向", "资源", "目的", "原因", "前提", "条件",
+    "假设", "结论", "证据", "信息", "反馈", "评价", "建议", "意见", "想法", "灵感", "执行", "迭代",
+    "验收", "上线", "回滚", "灰度", "试点", "推广", "转化", "留存", "活跃", "复购", "客群", "场景",
+    "取舍", "权衡", "妥协", "聚焦", "收敛", "发散", "落地", "务实", "严谨", "理性", "感性", "直觉",
+    "积累", "沉淀", "打磨", "复现", "排查", "定位", "验证", "测试", "复盘", "教训", "反思", "心得",
+    # 职场 / 组织
+    "伙伴", "搭档", "同事", "组员", "组长", "总监", "主管", "助理", "秘书", "顾问", "董事", "股东",
+    "合伙人", "用户", "会员", "订阅", "同行", "前辈", "后辈", "师兄", "师姐", "徒弟", "外包", "兼职",
+    "全职", "招聘", "试用", "转正", "离职", "加班", "值班", "交接", "述职", "绩效", "晋升", "降级",
+    "调岗", "转岗", "外派", "驻场", "差旅", "补贴", "福利", "股权", "期权", "薪资", "社保", "公积金",
+    "劳动合同", "生产力", "负责人", "创始人", "决策者", "参与者", "使用者", "消费者", "开发者", "管理者",
+    "运营者", "发言人", "主持人", "探索者", "先行者",
+    # 商业 / 财务
+    "现金流", "回款", "坏账", "毛利", "净利", "债券", "期货", "汇率", "复利", "分红", "股价", "市值",
+    "上市", "退市", "并购", "收购", "尽调", "商业", "生态", "平台", "渠道", "流量", "客单", "定价",
+    "促销", "爆发", "赛道", "风口", "卡位", "心智", "壁垒", "闭环", "赋能", "产业链", "供应链",
+    # 科技 / 数码
+    "智能", "数码", "像素", "硬盘", "处理器", "散热", "主板", "快充", "无线", "蓝牙", "投屏", "小组件",
+    "状态栏", "快捷指令", "隔空投送", "扫描", "识图", "翻译", "字幕", "录播", "剪辑", "特效", "滤镜",
+    "模板", "封面", "排版", "指纹", "面容", "闪屏", "系统级", "应用程序",
+    # 生活 / 居住
+    "客厅", "卧室", "厨房", "卫生间", "阳台", "书房", "玄关", "窗帘", "地毯", "沙发", "茶几", "餐桌",
+    "衣柜", "冰箱", "洗衣机", "热水器", "油烟机", "微波炉", "烤箱", "物业", "房租", "押金", "物业费",
+    "装修", "家具", "家电", "门窗", "地板", "瓷砖", "壁纸", "插座", "收纳", "家务", "睡眠", "午睡",
+    "熬夜", "早起", "生物钟", "牙疼", "胃疼", "过敏", "受伤", "康复", "拉伸", "塑形", "减脂", "增肌",
+    "体脂", "海鲜", "自助餐", "快餐", "便当", "果汁", "啤酒", "红酒", "茶叶", "馄饨", "米线", "寿司",
+    "披萨", "沙拉", "汉堡", "薯条", "坚果", "牛油果", "三文鱼", "冰淇淋",
+    # 出行 / 交通
+    "出租车", "网约车", "顺风车", "自驾", "停车", "停车场", "加油站", "充电桩", "驾照", "驾驶证",
+    "违章", "罚单", "年检", "保养", "洗车", "车险", "高速", "服务区", "收费站", "导航", "路线",
+    "堵车", "通勤", "出行", "行程", "度假", "车票", "候车", "检票", "转乘", "行李箱", "出行攻略",
+    # 天气 / 自然 / 时间
+    "气温", "湿度", "风力", "气压", "云层", "星空", "日出", "日落", "晚霞", "朝霞", "雷阵雨", "阴天",
+    "晴天", "雨天", "雪天", "四季", "春分", "秋分", "寒露", "立春", "立夏", "立秋", "立冬", "惊蛰",
+    "芒种", "谷雨", "小雪", "大雪", "傍晚", "深夜", "凌晨", "午间", "整点", "周末",
+    # 沟通 / 协作
+    "通知", "汇报", "沟通", "商量", "谈判", "演讲", "培训", "讲座", "课程", "教程", "指南",
+    "手册", "邀约", "赴约", "预约", "改期", "取消", "确认", "同意", "拒绝", "备注", "纪要",
+    "结论", "建议", "反对", "赞成", "支持", "配合", "协助", "负责", "授权", "交接", "反馈", "跟进",
+    # 数量 / 程度 / 修饰
+    "少量", "大量", "部分", "全部", "整个", "单个", "多个", "一些", "一点", "很多", "更多", "最多",
+    "最少", "足够", "充分", "稍微", "略微", "极其", "格外", "尤其", "相当", "几乎", "完全", "彻底",
+    "整体", "局部", "细节", "关键", "重点", "常见", "罕见", "特殊", "普通", "优秀", "良好", "一般",
+]
+
 # Explicit polyphone phrase overrides where CFStringTransform default reading could vary.
 PHRASE_PINYIN_OVERRIDES: dict[str, str] = {
     "显而易见": "xian'er'yi'jian",
@@ -553,6 +615,24 @@ def collect_gb2312_level1() -> list[str]:
         for trail in range(0xA1, 0xFF):
             if lead == 0xD7 and trail >= 0xFA:
                 continue
+            try:
+                ch = bytes([lead, trail]).decode("gb2312")
+                if len(ch) == 1:
+                    chars.append(ch)
+            except UnicodeDecodeError:
+                continue
+    return chars
+
+
+def collect_gb2312_level2() -> list[str]:
+    """Return the 3,008 GB2312 Level-2 (次常用) Simplified Chinese characters.
+
+    Level-2 carries many characters a speaker reaches for daily but that Level-1 omits
+    (尬, 哒, 咦, 嘞, 嘟 ...), so including it closes the "common character is missing" gap.
+    """
+    chars: list[str] = []
+    for lead in range(0xD8, 0xF8):
+        for trail in range(0xA1, 0xFF):
             try:
                 ch = bytes([lead, trail]).decode("gb2312")
                 if len(ch) == 1:
@@ -644,12 +724,12 @@ for line in input.split(separator: "\n") {
 
 
 def main() -> None:
-    gb_chars = collect_gb2312_level1()
+    gb_chars = collect_gb2312_level1() + collect_gb2312_level2()
 
     # Build deduplicated frequency-first character sequence:
     # 1. TOP_FREQ_CHARS (modern frequency priority)
     # 2. EXTRA_POLYPHONES keys
-    # 3. All remaining GB2312 Level-1 characters
+    # 3. All remaining GB2312 characters (Level-1 first, then Level-2 次常用字)
     ordered_chars: list[str] = []
     seen_chars: set[str] = set()
     for ch in list(TOP_FREQ_CHARS) + list(EXTRA_POLYPHONES.keys()) + gb_chars:
@@ -684,7 +764,9 @@ def main() -> None:
         if key and word and word not in phrase_map[key]:
             phrase_map[key].append(word)
 
-    auto_unique = list(dict.fromkeys(w.strip() for w in AUTO_PINYIN_WORDS if len(w.strip()) >= 2))
+    auto_unique = list(dict.fromkeys(
+        w.strip() for w in (AUTO_PINYIN_WORDS + COMMON_WORDS) if len(w.strip()) >= 2
+    ))
     auto_py = convert_phrases_to_pinyin(auto_unique)
     for word in auto_unique:
         key = PHRASE_PINYIN_OVERRIDES.get(word) or auto_py.get(word, "")
