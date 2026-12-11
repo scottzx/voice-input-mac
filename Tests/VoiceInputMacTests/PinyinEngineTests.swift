@@ -102,10 +102,12 @@ final class PinyinEngineTests: XCTestCase {
         let q3 = engine.query("zongguo")
         XCTAssertTrue(q3.candidates.prefix(3).contains(where: { $0.text == "中国" }), "got: \(q3.candidates.prefix(5))")
 
-        // Single-char fuzzy: "si" keeps exact "si" chars ahead, and includes fuzzy "是" in top 12
+        // Single-char fuzzy: "si" keeps exact "si" chars ahead, and still offers the fuzzy "是".
+        // The words that start with "si" now sit between the top characters and the fuzzy
+        // neighbours, so the fuzzy candidate moved further down the list.
         let q4 = engine.query("si")
         XCTAssertTrue(["斯", "四", "司", "思"].contains(q4.candidates.first?.text ?? ""))
-        XCTAssertTrue(q4.candidates.prefix(12).contains(where: { $0.text == "是" }), "got: \(q4.candidates.prefix(12))")
+        XCTAssertTrue(q4.candidates.prefix(20).contains(where: { $0.text == "是" }), "got: \(q4.candidates.prefix(20))")
 
         // Non-transitive guard: n must NOT match r ("ni" must not suggest "日")
         let q5 = engine.query("ni")
@@ -225,5 +227,26 @@ final class PinyinEngineTests: XCTestCase {
                 "\(character) unreachable from '\(input)'"
             )
         }
+    }
+
+    func testSelectsWordsByInitialsAndByFirstSyllable() throws {
+        let engine = try makeBundledEngine()
+
+        // 简拼: the initials of a word pick it directly ("tf" -> 天赋).
+        XCTAssertEqual(engine.query("tf").candidates.first?.text, "天赋")
+        XCTAssertTrue(engine.query("xm").candidates.prefix(3).contains(where: { $0.text == "项目" }))
+        XCTAssertTrue(engine.query("sj").candidates.prefix(4).contains(where: { $0.text == "设计" }))
+
+        // 首音节: typing the first syllable of a word offers that word ("tian" -> 天赋).
+        let tian = engine.query("tian")
+        XCTAssertEqual(tian.candidates.first?.text, "天")
+        XCTAssertTrue(
+            tian.candidates.prefix(12).contains(where: { $0.text == "天赋" }),
+            "got: \(tian.candidates.prefix(12))"
+        )
+        XCTAssertTrue(
+            engine.query("shi").candidates.prefix(12).contains(where: { $0.text == "时间" }),
+            "got: \(engine.query("shi").candidates.prefix(12))"
+        )
     }
 }

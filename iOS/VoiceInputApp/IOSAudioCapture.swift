@@ -32,7 +32,8 @@ final class IOSAudioCapture: @unchecked Sendable {
     )!
 
     private var sampleHandler: (([Float]) -> Void)?
-    private var isRunning = false
+    /// True while the microphone is actually engaged (engine running + audio session active).
+    private(set) var isRunning = false
     private var engineConfigObserver: NSObjectProtocol?
     private var restartWorkItem: DispatchWorkItem?
     private var lastRestartAt: Date = .distantPast
@@ -41,6 +42,9 @@ final class IOSAudioCapture: @unchecked Sendable {
 
     private let idleLock = NSLock()
     private var idleTimer: DispatchSourceTimer?
+    private let startLock = NSLock()
+    private var isStarting = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
     var idleTimeout: TimeInterval = 45
     var onIdleTimeout: (() -> Void)?
     var onRouteUpdated: ((String, Double) -> Void)?
@@ -105,6 +109,15 @@ final class IOSAudioCapture: @unchecked Sendable {
     /// races (notably `-10868` `kAudioUnitErr_FormatNotSupported` when AirPods/Bluetooth HFP or
     /// hardware sample rates settle right after `AVAudioSession.setActive(true)`).
     func start(handler: @escaping ([Float]) -> Void) async throws {
+        if isRunning {
+            sampleHandler = handler
+            bumpIdleTimer()
+            return
+        }
+        // Serialize concurrent starts: two AVAudioEngines on the same input node would capture
+        // the microphone twice and garble the transcription.
+        await beginStart()
+        defer { endStart() }
         if isRunning {
             sampleHandler = handler
             bumpIdleTimer()
@@ -256,6 +269,34 @@ final class IOSAudioCapture: @unchecked Sendable {
     func deactivateSession() {
         stop()
         try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    /// Waits for the in-flight `start()` (if any) to finish before starting the engine.
+    private func beginStart() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            startLock.lock()
+            if isStarting {
+                startWaiters.append(cont)
+                startLock.unlock()
+            } else {
+                isStarting = true
+                startLock.unlock()
+                cont.resume()
+            }
+        }
+    }
+
+    /// Releases the start gate to the next waiter (or resets it).
+    private func endStart() {
+        startLock.lock()
+        if startWaiters.isEmpty {
+            isStarting = false
+            startLock.unlock()
+        } else {
+            let next = startWaiters.removeFirst()
+            startLock.unlock()
+            next.resume()
+        }
     }
 
     /// Resets the idle watchdog to the default standby timeout (call on explicit user actions).
