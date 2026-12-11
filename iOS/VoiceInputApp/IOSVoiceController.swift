@@ -194,6 +194,7 @@ final class IOSVoiceController: ObservableObject {
     private var trialDictationActive = false
     private var isActivating = false
     private var isAppInForeground = true
+    private var lastActivatedAt: Date = .distantPast
     private var lastSpeechActivityAt: Date = .distantPast
     private var llmPreloadTask: Task<Void, Never>?
     private var heartbeatTimer: Timer?
@@ -305,11 +306,6 @@ final class IOSVoiceController: ObservableObject {
         } else if phase == .background {
             isAppInForeground = false
             wokenFromKeyboard = false
-            // Backgrounded without an active dictation: release the microphone so iOS drops
-            // the orange recording indicator instead of holding it in the background.
-            if !isListening && !trialDictationActive {
-                releaseMicrophone(reason: "App 退到后台")
-            }
         }
     }
 
@@ -398,12 +394,13 @@ final class IOSVoiceController: ObservableObject {
             }
             activeMicRoute = "\(audioCapture.activeInputDescription) · \(Int(audioCapture.activeSampleRate))Hz"
             sessionActive = true
+            lastActivatedAt = Date()
             lastSpeechActivityAt = Date()
             startHeartbeat()
             liveActivity.startIfNeeded(polishEnabled: polishEnabled)
 
             if beginListening || trialDictationActive {
-                await beginListeningMode()
+                beginListeningMode()
             } else {
                 setListeningFlags(listening: false, trial: false)
                 setState(.ready, status: VoiceSessionState.ready.shortLabel)
@@ -436,11 +433,6 @@ final class IOSVoiceController: ObservableObject {
         pipeline.reset()
         audioCapture.deactivateSession()
         activeMicRoute = "已停止"
-        // The session is over, so the resident models must go too — SenseVoice and Qwen3 keep
-        // hundreds of MB alive otherwise.
-        transcriber.unload()
-        Task { await llamaEngine.unload() }
-        llmLoaded = false
         liveActivity.endImmediately()
         sessionActive = false
         wokenFromKeyboard = false
@@ -478,7 +470,7 @@ final class IOSVoiceController: ObservableObject {
         trialFinalText = ""
         if sessionActive {
             setListeningFlags(listening: true, trial: true)
-            Task { await beginListeningMode() }
+            beginListeningMode()
         } else {
             setListeningFlags(listening: false, trial: true)
             Task { await activateSession(beginListening: true) }
@@ -542,7 +534,7 @@ final class IOSVoiceController: ObservableObject {
             if !sessionActive {
                 Task { await activateSession(beginListening: true) }
             } else {
-                Task { await beginListeningMode() }
+                beginListeningMode()
             }
         case .stopDictation:
             audioCapture.noteExternalActivity()
@@ -562,15 +554,15 @@ final class IOSVoiceController: ObservableObject {
         case .keyboardDismissed:
             guard sessionActive,
                   !isAppInForeground,
-                  !trialDictationActive else {
+                  !trialDictationActive,
+                  Date().timeIntervalSince(lastActivatedAt) >= 5.0 else {
                 return
             }
-            // The keyboard is gone: stop transcribing and release the microphone right away
-            // instead of keeping the audio session hot in the background.
+            // Stop active dictation immediately so ambient speech isn't transcribed,
+            // while keeping the background audio session alive until the user's configured
+            // silent-shutdown timeout elapses (avoiding frequent wake-up jumps).
             if isListening {
-                stopDictation(reason: "键盘收起自动停听并释放麦克风")
-            } else {
-                releaseMicrophone(reason: "键盘收起")
+                stopDictation(reason: "键盘收起自动停听（后台按 \(backgroundIdleTimeout.shortLabel) 静默兜底）")
             }
         }
     }
@@ -689,10 +681,7 @@ final class IOSVoiceController: ObservableObject {
         }
     }
 
-    private func beginListeningMode() async {
-        guard sessionActive else { return }
-        // The microphone is released while idle, so re-arm it before listening.
-        await ensureMicrophoneEngaged()
+    private func beginListeningMode() {
         guard sessionActive else { return }
         dictationEngine.resetStreamingState()
         livePreviewText = ""
@@ -713,36 +702,6 @@ final class IOSVoiceController: ObservableObject {
         setListeningFlags(listening: false, trial: false)
         audioLevel = 0
         dictationEngine.flushActiveSpeech()
-        // Dictation is over: give the microphone back instead of keeping it reserved in the
-        // background. The session stays alive, so the next tap re-arms it.
-        releaseMicrophone(reason: reason ?? "听写结束")
-        setState(.ready, status: VoiceSessionState.ready.shortLabel)
-        publishStatus(force: true)
-    }
-
-    /// Releases the microphone while keeping the session alive, so the keyboard can re-arm it
-    /// on demand. This is what drops the iOS orange recording indicator in the background.
-    private func releaseMicrophone(reason: String) {
-        guard sessionActive, audioCapture.isRunning else { return }
-        audioCapture.deactivateSession()
-        activeMicRoute = "已释放"
-        log("麦克风已释放（\(reason)）")
-    }
-
-    /// Re-arms the microphone after it was released while the session stayed alive.
-    private func ensureMicrophoneEngaged() async {
-        guard sessionActive, !audioCapture.isRunning else { return }
-        do {
-            try await audioCapture.start { [weak self] samples in
-                self?.handlePCMOffMainActor(samples)
-            }
-            activeMicRoute = "\(audioCapture.activeInputDescription) · \(Int(audioCapture.activeSampleRate))Hz"
-            log("麦克风已重新启用")
-        } catch {
-            errorMessage = error.localizedDescription
-            log("麦克风重新启用失败：\(error.localizedDescription)")
-            publishStatus(force: true)
-        }
     }
 
     private func handleIdleTimeout() {
