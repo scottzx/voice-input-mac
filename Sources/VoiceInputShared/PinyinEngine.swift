@@ -49,6 +49,9 @@ public final class PinyinEngine: @unchecked Sendable {
     private var userPhrases: [String: [String]] = [:]
     private let maxTrackedFrequency = 512
     private let maxTrackedUserPhrases = 512
+    /// Words grouped by their first syllable, so a word can be picked by typing that syllable
+    /// alone ("tian" -> 天赋 / 天气 / 添加).
+    private let firstSyllableToPhrases: [String: [String]]
 
     public init(tsvContent: String) {
         var s2c: [String: [String]] = [:]
@@ -95,37 +98,26 @@ public final class PinyinEngine: @unchecked Sendable {
             fuzzySylBuckets[Self.fuzzyCanonical(syl), default: []].append(syl)
         }
 
-        // Rank 简拼 (initials) buckets by common-character priority so high-frequency everyday words
-        // like "我们"/"现在" appear ahead of alphabetically-earlier phrases like "外卖"/"下载".
-        var charBestRank: [String: Int] = [:]
-        for chars in s2c.values {
-            for (rank, ch) in chars.enumerated() {
-                if let existing = charBestRank[ch] {
-                    if rank < existing { charBestRank[ch] = rank }
-                } else {
-                    charBestRank[ch] = rank
-                }
-            }
+        // Words grouped by their first syllable. The lexicon file is written in frequency order,
+        // so this list keeps that order (常用词 first, 成语 last).
+        var firstSylPhrases: [String: [String]] = [:]
+        for entry in phrasesList where !entry.0.isEmpty {
+            firstSylPhrases[entry.0[0], default: []].append(entry.2)
         }
-        var rankedInitials: [String: [String]] = [:]
-        for (initKey, words) in initials {
-            rankedInitials[initKey] = words.enumerated().sorted { lhs, rhs in
-                let ls = lhs.element.reduce(0) { $0 + (charBestRank[String($1)] ?? 20) }
-                let rs = rhs.element.reduce(0) { $0 + (charBestRank[String($1)] ?? 20) }
-                if ls != rs { return ls < rs }
-                return lhs.offset < rhs.offset
-            }.map(\.element)
-        }
+
+        // 简拼 (initials) buckets keep the lexicon order, which is the global frequency order:
+        // everyday words like "我们"/"现在" come ahead of rarer ones like "外卖"/"下载".
 
         self.syllableToChars = s2c
         self.validSyllables = Set(s2c.keys)
         self.sortedSyllables = s2c.keys.sorted()
         self.exactKeyToPhrases = exact
         self.compactToPhrases = compact
-        self.initialsToPhrases = rankedInitials
+        self.initialsToPhrases = initials
         self.allPhrases = phrasesList
         self.fuzzyKeyToPhrases = fuzzyPhrases
         self.fuzzyBucketToSyllables = fuzzySylBuckets
+        self.firstSyllableToPhrases = firstSylPhrases
     }
 
     public static func loadBundled(
@@ -410,9 +402,25 @@ public final class PinyinEngine: @unchecked Sendable {
             let exactChars = sortByUserFrequency(syllableToChars[firstSyl] ?? [])
             let fuzzyChars = fuzzySingleChars(for: firstSyl, maxCount: 8)
             let leadingExactCount = min(8, exactChars.count)
-            for ch in exactChars.prefix(leadingExactCount) {
-                appendCandidate(ch, consumed: consumed)
-                if !isSingleSyllable, results.count >= limit - 1 { break }
+
+            if isSingleSyllable {
+                // A complete syllable can stand for a whole word: after the top characters,
+                // offer the words that start with it ("tian" -> 天赋 / 天气 / 添加), so a word
+                // can be picked by its first syllable alone.
+                for ch in exactChars.prefix(4) {
+                    appendCandidate(ch, consumed: consumed)
+                }
+                for phrase in (firstSyllableToPhrases[firstSyl] ?? []).prefix(8) {
+                    appendCandidate(phrase, consumed: consumed)
+                }
+                for ch in exactChars.dropFirst(4).prefix(max(0, leadingExactCount - 4)) {
+                    appendCandidate(ch, consumed: consumed)
+                }
+            } else {
+                for ch in exactChars.prefix(leadingExactCount) {
+                    appendCandidate(ch, consumed: consumed)
+                    if results.count >= limit - 1 { break }
+                }
             }
             if results.count < limit - 1 {
                 for ch in sortByUserFrequency(fuzzyChars) {
