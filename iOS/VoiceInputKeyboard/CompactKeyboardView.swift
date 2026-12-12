@@ -40,6 +40,8 @@ final class CompactKeyboardView: UIView {
         }
         return engine
     }()
+    /// Primary strip shows only the best few candidates, so each tap target can stay large.
+    private static let stripCandidateLimit = 5
     private static let userFreqKey = "ios.pinyinUserFreq"
     private static let userPhrasesKey = "ios.pinyinUserPhrases"
     private static var personalLexiconDefaults: UserDefaults {
@@ -210,7 +212,7 @@ final class CompactKeyboardView: UIView {
         addSubview(topBar)
         topBar.addSubview(topRow)
 
-        // Candidate & Quick Punctuation Bar (42pt, side-by-side layout, zero horizontal divider lines)
+        // Candidate bar (52pt). The strip itself only shows the top 5, each a 44pt tap target.
         candidateBar.translatesAutoresizingMaskIntoConstraints = false
         candidateBar.backgroundColor = .clear
         addSubview(candidateBar)
@@ -309,7 +311,7 @@ final class CompactKeyboardView: UIView {
             candidateBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             candidateBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             candidateBar.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            candidateBar.heightAnchor.constraint(equalToConstant: 42),
+            candidateBar.heightAnchor.constraint(equalToConstant: 52),
 
             candidateRowStack.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
             candidateRowStack.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor, constant: -8),
@@ -318,8 +320,8 @@ final class CompactKeyboardView: UIView {
 
             candidateScrollView.heightAnchor.constraint(equalTo: candidateRowStack.heightAnchor),
 
-            expandGridButton.widthAnchor.constraint(equalToConstant: 28),
-            expandGridButton.heightAnchor.constraint(equalToConstant: 30),
+            expandGridButton.widthAnchor.constraint(equalToConstant: 44),
+            expandGridButton.heightAnchor.constraint(equalToConstant: 44),
 
             candidateStack.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
             candidateStack.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
@@ -678,7 +680,10 @@ final class CompactKeyboardView: UIView {
 
         let isComposing = layout == .pinyin && !composingInput.isEmpty
         composingBadge.isHidden = !isComposing
-        expandGridButton.isHidden = !(isComposing && currentCandidates.count > 5)
+        // The strip keeps only the top few, so each one can be a full 44pt target.
+        // Everything else stays one tap away in the expanded grid.
+        let stripCandidates = isComposing ? Array(currentCandidates.prefix(Self.stripCandidateLimit)) : []
+        expandGridButton.isHidden = !(isComposing && currentCandidates.count > Self.stripCandidateLimit)
         expandGridButton.setImage(
             UIImage(
                 systemName: isCandidateGridExpanded ? "chevron.up" : "chevron.down",
@@ -691,7 +696,7 @@ final class CompactKeyboardView: UIView {
         candidateScrollView.setContentOffset(.zero, animated: false)
 
         if isComposing {
-            for (index, cand) in currentCandidates.enumerated() {
+            for (index, cand) in stripCandidates.enumerated() {
                 let btn = makeCandidateButton(cand, isTop: index == 0, index: index, inGrid: false)
                 candidateStack.addArrangedSubview(btn)
             }
@@ -710,7 +715,8 @@ final class CompactKeyboardView: UIView {
                 btn.layer.cornerCurve = .continuous
                 btn.layer.borderWidth = 0.75
                 btn.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
-                btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
+                btn.contentEdgeInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+                btn.heightAnchor.constraint(equalToConstant: 40).isActive = true
                 btn.accessibilityIdentifier = sym
                 btn.addTarget(self, action: #selector(quickPunctuationTapped(_:)), for: .touchUpInside)
                 candidateStack.addArrangedSubview(btn)
@@ -719,37 +725,45 @@ final class CompactKeyboardView: UIView {
     }
 
     private func makeCandidateButton(_ candidate: PinyinCandidate, isTop: Bool, index: Int, inGrid: Bool = false) -> UIButton {
-        _ = inGrid
         let btn = UIButton(type: .system)
         btn.setTitle(candidate.text, for: .normal)
-        btn.titleLabel?.font = .systemFont(ofSize: 18, weight: isTop ? .semibold : .regular)
+        btn.titleLabel?.font = .systemFont(ofSize: inGrid ? 18 : 20, weight: isTop ? .semibold : .regular)
+        btn.titleLabel?.adjustsFontSizeToFitWidth = true
+        btn.titleLabel?.minimumScaleFactor = 0.7
         btn.setTitleColor(YiJieTheme.keyboardTextPrimaryUI, for: .normal)
         btn.backgroundColor = isTop ? YiJieTheme.keyboardPrimaryKeyBgUI : YiJieTheme.keyboardIdlePillBgUI
         btn.layer.borderWidth = 0.5
         btn.layer.borderColor = (isTop ? YiJieTheme.keyboardPrimaryKeyBorderUI : YiJieTheme.keyboardKeyBorderUI).cgColor
-        btn.layer.cornerRadius = 8
+        btn.layer.cornerRadius = 10
         btn.layer.cornerCurve = .continuous
-        btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
         btn.tag = index
         btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+        if inGrid {
+            btn.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        } else {
+            // 44pt is the smallest target that survives a slightly off tap.
+            btn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            let minWidth = max(64, CGFloat(candidate.text.count) * 22 + 28)
+            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth).isActive = true
+        }
         return btn
     }
 
     private func rebuildCandidateGrid() {
         candidateGridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let perRow = 5
+        let perRow = 4
         var idx = 0
         while idx < currentCandidates.count {
             let row = UIStackView()
             row.axis = .horizontal
-            row.spacing = 6
+            row.spacing = 8
             row.distribution = .fillEqually
             for offset in 0..<perRow {
                 let candIdx = idx + offset
                 if candIdx < currentCandidates.count {
                     let cand = currentCandidates[candIdx]
                     let btn = makeCandidateButton(cand, isTop: candIdx == 0, index: candIdx, inGrid: true)
-                    btn.heightAnchor.constraint(equalToConstant: 40).isActive = true
                     row.addArrangedSubview(btn)
                 } else {
                     row.addArrangedSubview(UIView())

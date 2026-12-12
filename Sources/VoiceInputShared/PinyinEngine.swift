@@ -349,7 +349,9 @@ public final class PinyinEngine: @unchecked Sendable {
         // 4. 简拼 (Initials) phrase matches + multi-word continuous 简拼 (e.g. "srf" -> "输入法", "wmxz" -> "我们现在")
         if !cleaned.contains("'"), compactClean.count >= 2, compactClean.count <= 8 {
             if let initPhrases = initialsToPhrases[compactClean] {
-                for phrase in sortByUserFrequency(initPhrases).prefix(8) {
+                // Crowded initials like "jc" (经常/检查/监测) need more than a handful of slots,
+                // otherwise a real word that is already in the lexicon stays unreachable.
+                for phrase in sortByUserFrequency(initPhrases).prefix(24) {
                     appendCandidate(phrase, consumed: fullConsumed)
                 }
             }

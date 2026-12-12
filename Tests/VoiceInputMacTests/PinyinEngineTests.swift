@@ -249,4 +249,24 @@ final class PinyinEngineTests: XCTestCase {
             "got: \(engine.query("shi").candidates.prefix(12))"
         )
     }
+
+    func testJianCeIsSelectableByFullPinyinAndInitials() throws {
+        let engine = try makeBundledEngine()
+
+        // User repro: 监测 was missing entirely. Full pinyin and 简拼 "jc" must both offer it.
+        // "jc" is a crowded bucket (经常/检查/…), so this also guards the widened initials window.
+        let full = engine.query("jiance")
+        XCTAssertTrue(
+            full.candidates.prefix(2).contains(where: { $0.text == "监测" }),
+            "got: \(full.candidates.prefix(4))"
+        )
+        XCTAssertTrue(
+            engine.query("jianc").candidates.prefix(8).contains(where: { $0.text == "监测" }),
+            "got: \(engine.query("jianc").candidates.prefix(8))"
+        )
+        XCTAssertTrue(
+            engine.query("jc").candidates.contains(where: { $0.text == "监测" }),
+            "got: \(engine.query("jc").candidates.map(\.text))"
+        )
+    }
 }
