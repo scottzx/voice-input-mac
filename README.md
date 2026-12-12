@@ -52,6 +52,30 @@ xcrun notarytool store-credentials VoiceInputNotary \
 
 `make native` 会编 ggml/Metal，大概几分钟，只在需要更新底层推理库时执行；平时改 Swift 只跑 `make app`。
 
+## iOS
+
+`iOS/` 是同一套离线语音加拼音键盘，装到自己的 iPhone 上用。日常用 USB：
+
+```bash
+make ios-deploy          # 编译并安装到 IOS_DEVICE_UDID 指定的手机
+```
+
+Tailscale OTA（`:8466` → 本机 `127.0.0.1:18466`）默认不开，用完就关。需要临时给手机装一版时：
+
+```bash
+python3 scripts/package_ios_ipa.py --serve-only --host 127.0.0.1 --port 18466
+make ios-ota             # 打包并把 8466 指到上面的本机服务
+```
+
+关掉：
+
+```bash
+tailscale serve --https=8466 off
+# 结束上面的 package_ios_ipa.py --serve-only
+```
+
+其它端口上的 Tailscale 代理不要动。`dist/ios-ota/` 只是上次打出来的安装包，服务停了就打不开。
+
 自定义 transcribe.cpp 路径：
 
 ```bash
