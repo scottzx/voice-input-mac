@@ -10,8 +10,9 @@ set -euo pipefail
 #   ASC_KEY_PATH=/Users/scott/.appstoreconnect/private_keys/AuthKey_XXXXXXXXXX.p8 \
 #     ./scripts/publish_testflight.sh
 #
-# Or save those three variables once in /Users/scott/.appstoreconnect/voiceinput.env
-# (chmod 600) and simply run: make ios-testflight
+# Or save those three variables in either location and simply run: make ios-testflight
+#   /Users/scott/.appstoreconnect/voiceinput.env
+#   /Users/scott/Documents/11-基础设施/app-store-connect/voiceinput.env
 #
 # Pass --archive-only to verify the Release .xcarchive locally without uploading.
 
@@ -21,11 +22,16 @@ if [[ "${1:-}" == "--archive-only" ]]; then
   ARCHIVE_ONLY=1
 fi
 
-ENV_FILE="${ASC_ENV_FILE:-/Users/scott/.appstoreconnect/voiceinput.env}"
-if [[ -f "$ENV_FILE" ]]; then
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
-fi
+for ENV_FILE in \
+  "${ASC_ENV_FILE:-}" \
+  "/Users/scott/.appstoreconnect/voiceinput.env" \
+  "/Users/scott/Documents/11-基础设施/app-store-connect/voiceinput.env"; do
+  if [[ -n "$ENV_FILE" && -f "$ENV_FILE" ]]; then
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    break
+  fi
+done
 
 ASC_KEY_ID="${ASC_KEY_ID:-}"
 ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
