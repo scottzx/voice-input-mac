@@ -45,10 +45,12 @@ public final class PinyinEngine: @unchecked Sendable {
     private var fuzzyKeyToPhrases: [String: [(syls: [String], phrase: String)]]
     private let fuzzyBucketToSyllables: [String: [String]]
 
-    private var userFrequency: [String: Int] = [:]
+    /// Each tap is one Unix timestamp. A word's rank is the sum of these taps after
+    /// a 7-day half-life, so recent repeated choices stay ahead of older ones.
+    private var selectionTaps: [String: [TimeInterval]] = [:]
     private var userPhrases: [String: [String]] = [:]
-    private let maxTrackedFrequency = 512
-    private let maxTrackedUserPhrases = 512
+    private let usageHalfLife: TimeInterval = 7 * 24 * 60 * 60
+    private let usageHorizon: TimeInterval = 120 * 24 * 60 * 60
     /// Words grouped by their first syllable, so a word can be picked by typing that syllable
     /// alone ("tian" -> 天赋 / 天气 / 添加).
     private let firstSyllableToPhrases: [String: [String]]
@@ -132,12 +134,29 @@ public final class PinyinEngine: @unchecked Sendable {
         return PinyinEngine(tsvContent: "")
     }
 
+    /// Old installs only stored a tap count. Treat those taps as having just happened
+    /// so an existing habit is not thrown away on the first launch after this change.
     public func loadUserFrequency(_ saved: [String: Int]) {
-        userFrequency = saved
+        let now = Date().timeIntervalSince1970
+        for (text, count) in saved where count > 0 && selectionTaps[text] == nil {
+            selectionTaps[text] = Array(repeating: now, count: min(count, 64))
+        }
     }
 
     public func exportUserFrequency() -> [String: Int] {
-        userFrequency
+        selectionTaps.mapValues { $0.count }
+    }
+
+    public func loadSelectionTaps(_ saved: [String: [Double]]) {
+        selectionTaps = saved.mapValues { pruneTaps($0, now: Date().timeIntervalSince1970) }
+    }
+
+    public func exportSelectionTaps() -> [String: [Double]] {
+        let now = Date().timeIntervalSince1970
+        return selectionTaps.compactMapValues { taps in
+            let kept = pruneTaps(taps, now: now)
+            return kept.isEmpty ? nil : kept
+        }
     }
 
     public func loadUserPhrases(_ saved: [String: [String]]) {
@@ -153,7 +172,6 @@ public final class PinyinEngine: @unchecked Sendable {
                 indexPhrase(syls: syls, phrase: word)
             }
         }
-        trimUserPhrasesIfNeeded()
     }
 
     public func exportUserPhrases() -> [String: [String]] {
@@ -175,7 +193,6 @@ public final class PinyinEngine: @unchecked Sendable {
         let key = cleanedSyls.joined(separator: "'")
         if !(userPhrases[key]?.contains(phrase) ?? false) {
             userPhrases[key, default: []].append(phrase)
-            trimUserPhrasesIfNeeded()
         }
         indexPhrase(syls: cleanedSyls, phrase: phrase)
         recordSelection(phrase)
@@ -187,15 +204,13 @@ public final class PinyinEngine: @unchecked Sendable {
         learnUserPhrase(syllables: syls, phrase: phrase)
     }
 
-    public func recordSelection(_ text: String) {
+    public func recordSelection(_ text: String, at date: Date = Date()) {
         guard !text.isEmpty, containsHanzi(text) else {
             return
         }
-        userFrequency[text, default: 0] += 1
-        if userFrequency.count > maxTrackedFrequency {
-            let trimmed = userFrequency.sorted { $0.value > $1.value }.prefix(maxTrackedFrequency)
-            userFrequency = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.key, $0.value) })
-        }
+        let now = date.timeIntervalSince1970
+        selectionTaps[text, default: []].append(now)
+        selectionTaps[text] = pruneTaps(selectionTaps[text] ?? [], now: now)
     }
 
     private func containsHanzi(_ text: String) -> Bool {
@@ -224,18 +239,18 @@ public final class PinyinEngine: @unchecked Sendable {
         }
     }
 
-    private func trimUserPhrasesIfNeeded() {
-        let total = userPhrases.values.reduce(0) { $0 + $1.count }
-        guard total > maxTrackedUserPhrases else { return }
-        let flattened = userPhrases.flatMap { key, words in
-            words.map { (key: key, word: $0, freq: userFrequency[$0] ?? 0) }
+    /// Sum of tap weights. A tap just now is 1, and the weight halves every 7 days.
+    private func usageScore(_ text: String, now: TimeInterval = Date().timeIntervalSince1970) -> Double {
+        guard let taps = selectionTaps[text], !taps.isEmpty else { return 0 }
+        return taps.reduce(0) { total, tap in
+            let age = now - tap
+            guard age >= 0, age <= usageHorizon else { return total }
+            return total + pow(0.5, age / usageHalfLife)
         }
-        let kept = flattened.sorted { $0.freq > $1.freq }.prefix(maxTrackedUserPhrases)
-        var rebuilt: [String: [String]] = [:]
-        for item in kept {
-            rebuilt[item.key, default: []].append(item.word)
-        }
-        userPhrases = rebuilt
+    }
+
+    private func pruneTaps(_ taps: [TimeInterval], now: TimeInterval) -> [TimeInterval] {
+        taps.filter { now - $0 <= usageHorizon }
     }
 
     /// Segments raw lowercase input (allowing explicit `'` separators) into valid Mandarin
@@ -412,7 +427,7 @@ public final class PinyinEngine: @unchecked Sendable {
                 for ch in exactChars.prefix(4) {
                     appendCandidate(ch, consumed: consumed)
                 }
-                for phrase in (firstSyllableToPhrases[firstSyl] ?? []).prefix(8) {
+                for phrase in sortByUserFrequency(firstSyllableToPhrases[firstSyl] ?? []).prefix(8) {
                     appendCandidate(phrase, consumed: consumed)
                 }
                 for ch in exactChars.dropFirst(4).prefix(max(0, leadingExactCount - 4)) {
@@ -449,6 +464,22 @@ public final class PinyinEngine: @unchecked Sendable {
         let rawASCII = rawInput.replacingOccurrences(of: "'", with: "")
         if !rawASCII.isEmpty {
             appendCandidate(rawASCII, consumed: fullConsumed, isFallback: true)
+        }
+
+        // Anything the user has actually tapped outranks an untapped lexicon word.
+        // Untapped words keep the order they were found in, which is the lexicon frequency order.
+        if !selectionTaps.isEmpty {
+            let boosted = results.enumerated().filter { usageScore($0.element.text) > 0 }
+            if !boosted.isEmpty {
+                let ranked = boosted.sorted { lhs, rhs in
+                    let ls = usageScore(lhs.element.text)
+                    let rs = usageScore(rhs.element.text)
+                    if ls != rs { return ls > rs }
+                    return lhs.offset < rhs.offset
+                }.map(\.element)
+                let rest = results.filter { usageScore($0.text) == 0 }
+                results = ranked + rest
+            }
         }
 
         // Single-syllable input keeps its complete homophone list (see step 6); every other
@@ -540,7 +571,11 @@ public final class PinyinEngine: @unchecked Sendable {
 
     /// Beam-DP multi-word Chinese sentence composer: supports 2-3+ word continuous input
     /// with both exact and fuzzy phrase transitions, returning top distinct compositions.
-    private func composeSentences(syllables: [String], maxResults: Int = 3) -> [String] {
+    private func composeSentences(
+        syllables: [String],
+        maxResults: Int = 3,
+        allowCharacterGlue: Bool = false
+    ) -> [String] {
         let n = syllables.count
         guard n >= 2 else { return [] }
 
@@ -576,7 +611,7 @@ public final class PinyinEngine: @unchecked Sendable {
                 if let phrases = exactKeyToPhrases[key] {
                     let topPhrases = sortByUserFrequency(phrases).prefix(2)
                     for (rank, phrase) in topPhrases.enumerated() {
-                        let boost = min(20, userFrequency[phrase] ?? 0)
+                        let boost = min(20, Int(usageScore(phrase).rounded()))
                         let gain = span * 32 + boost - rank * 3
                         for base in dp[i] {
                             insertBeam(&dp[i + span], entry: BeamEntry(score: base.score + gain, text: base.text + phrase))
@@ -586,23 +621,25 @@ public final class PinyinEngine: @unchecked Sendable {
                 }
                 let fuzzyMatches = fuzzyPhraseMatches(for: slice, includeExact: false)
                 for (rank, item) in fuzzyMatches.prefix(2).enumerated() {
-                    let boost = min(16, userFrequency[item.phrase] ?? 0)
+                    let boost = min(16, Int(usageScore(item.phrase).rounded()))
                     let gain = span * 24 - item.distance * 5 + boost - rank * 3
                     for base in dp[i] {
                         insertBeam(&dp[i + span], entry: BeamEntry(score: base.score + gain, text: base.text + item.phrase))
                     }
                 }
             }
-            if let chars = syllableToChars[syllables[i]] {
+            // Bare characters are not words. Only glue them when a caller explicitly asks;
+            // the candidate strip must not lead with inventions such as 里品 or 础啦.
+            if allowCharacterGlue, let chars = syllableToChars[syllables[i]] {
                 let topChars = sortByUserFrequency(chars).prefix(2)
                 for (rank, ch) in topChars.enumerated() {
-                    let boost = min(10, userFrequency[ch] ?? 0)
+                    let boost = min(10, Int(usageScore(ch).rounded()))
                     let gain = (matchedExactPhrase ? 5 : 8) + boost - rank * 2
                     for base in dp[i] {
                         insertBeam(&dp[i + 1], entry: BeamEntry(score: base.score + gain, text: base.text + ch))
                     }
                 }
-            } else if let fuzzyFallback = fuzzySingleChars(for: syllables[i], maxCount: 1).first {
+            } else if allowCharacterGlue, let fuzzyFallback = fuzzySingleChars(for: syllables[i], maxCount: 1).first {
                 for base in dp[i] {
                     insertBeam(&dp[i + 1], entry: BeamEntry(score: base.score + 3, text: base.text + fuzzyFallback))
                 }
@@ -637,11 +674,8 @@ public final class PinyinEngine: @unchecked Sendable {
             let headSyls = Array(syllables[0..<(n - tailLen)])
             let headTexts: [String]
             if headSyls.count == 1 {
-                if let ch = sortByUserFrequency(syllableToChars[headSyls[0]] ?? []).first {
-                    headTexts = [ch]
-                } else {
-                    headTexts = []
-                }
+                // A single character plus a real word is still a made-up compound.
+                headTexts = []
             } else {
                 var heads: [String] = []
                 let headKey = headSyls.joined(separator: "'")
@@ -690,7 +724,7 @@ public final class PinyinEngine: @unchecked Sendable {
                 guard let words = initialsToPhrases[chunk], !words.isEmpty else { continue }
                 let topWords = sortByUserFrequency(words).prefix(3)
                 for (rank, w) in topWords.enumerated() {
-                    let boost = min(15, userFrequency[w] ?? 0)
+                    let boost = min(15, Int(usageScore(w).rounded()))
                     let gain = span * 20 + boost - rank * 3
                     for base in dp[i] {
                         let candidate = Entry(score: base.score + gain, text: base.text + w)
@@ -770,8 +804,8 @@ public final class PinyinEngine: @unchecked Sendable {
         }
         matched.sort { lhs, rhs in
             if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
-            let lf = userFrequency[lhs.phrase] ?? 0
-            let rf = userFrequency[rhs.phrase] ?? 0
+            let lf = usageScore(lhs.phrase)
+            let rf = usageScore(rhs.phrase)
             if lf != rf { return lf > rf }
             return lhs.order < rhs.order
         }
@@ -957,10 +991,10 @@ public final class PinyinEngine: @unchecked Sendable {
     }
 
     private func sortByUserFrequency(_ items: [String]) -> [String] {
-        guard !userFrequency.isEmpty, items.count > 1 else { return items }
+        guard items.count > 1, !selectionTaps.isEmpty else { return items }
         return items.enumerated().sorted { lhs, rhs in
-            let lf = userFrequency[lhs.element] ?? 0
-            let rf = userFrequency[rhs.element] ?? 0
+            let lf = usageScore(lhs.element)
+            let rf = usageScore(rhs.element)
             if lf != rf { return lf > rf }
             return lhs.offset < rhs.offset
         }.map(\.element)

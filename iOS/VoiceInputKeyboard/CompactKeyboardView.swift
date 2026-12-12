@@ -32,7 +32,10 @@ final class CompactKeyboardView: UIView {
     private lazy var pinyinEngine: PinyinEngine = {
         let engine = PinyinEngine.loadBundled(bundle: Bundle(for: CompactKeyboardView.self))
         let store = Self.personalLexiconDefaults
-        if let savedFreq = store.dictionary(forKey: Self.userFreqKey) as? [String: Int] {
+        if let data = store.data(forKey: Self.userTapsKey),
+           let taps = try? JSONDecoder().decode([String: [Double]].self, from: data) {
+            engine.loadSelectionTaps(taps)
+        } else if let savedFreq = store.dictionary(forKey: Self.userFreqKey) as? [String: Int] {
             engine.loadUserFrequency(savedFreq)
         }
         if let savedPhrases = store.dictionary(forKey: Self.userPhrasesKey) as? [String: [String]] {
@@ -43,6 +46,7 @@ final class CompactKeyboardView: UIView {
     /// Primary strip shows only the best few candidates, so each tap target can stay large.
     private static let stripCandidateLimit = 5
     private static let userFreqKey = "ios.pinyinUserFreq"
+    private static let userTapsKey = "ios.pinyinUserTaps"
     private static let userPhrasesKey = "ios.pinyinUserPhrases"
     private static var personalLexiconDefaults: UserDefaults {
         VoiceInputAppGroup.sharedDefaults
@@ -128,7 +132,9 @@ final class CompactKeyboardView: UIView {
 
     private func persistPersonalLexicon() {
         let store = Self.personalLexiconDefaults
-        store.set(pinyinEngine.exportUserFrequency(), forKey: Self.userFreqKey)
+        if let data = try? JSONEncoder().encode(pinyinEngine.exportSelectionTaps()) {
+            store.set(data, forKey: Self.userTapsKey)
+        }
         store.set(pinyinEngine.exportUserPhrases(), forKey: Self.userPhrasesKey)
     }
 
