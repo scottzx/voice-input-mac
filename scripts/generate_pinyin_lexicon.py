@@ -586,6 +586,8 @@ MORE_COMMON_WORDS: list[str] = [
 # Words still absent after the earlier sweeps. 监测 is the reported gap: it shares the
 # initials "jc" with 检查/经常, so it has to be in the lexicon to be selectable at all.
 SUPPLEMENT_WORDS: list[str] = [
+    # 关掉单字拼接后必须靠词条才能出现的常用词（礼品、出来、里面…）
+    "礼品", "出来", "里面", "国家", "人民", "社会", "头发", "窗户", "小说", "学生", "我想",
     # 监测 / 质量 / 数据（用户点名「监测」）
     "监测", "检测", "监督", "监察", "观察", "观测", "测量", "测算", "测验", "检验", "巡检", "巡查",
     "诊断", "预警", "告警", "校准", "抽样", "取样", "样本", "统计", "分析", "调研", "问卷", "访谈",

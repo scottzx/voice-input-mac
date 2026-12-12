@@ -269,4 +269,38 @@ final class PinyinEngineTests: XCTestCase {
             "got: \(engine.query("jc").candidates.map(\.text))"
         )
     }
+
+    func testDoesNotOfferUntappedCharacterGlue() throws {
+        let engine = try makeBundledEngine()
+
+        let lipin = engine.query("lipin")
+        XCTAssertEqual(lipin.candidates.first?.text, "礼品", "got: \(lipin.candidates.prefix(5))")
+        XCTAssertFalse(lipin.candidates.prefix(5).contains(where: { $0.text == "里品" }))
+
+        let chula = engine.query("chula")
+        XCTAssertFalse(
+            chula.candidates.prefix(5).contains(where: { $0.text == "出拉" || $0.text == "础啦" || $0.text == "出啦" }),
+            "got: \(chula.candidates.prefix(5))"
+        )
+        XCTAssertEqual(engine.query("chulai").candidates.first?.text, "出来")
+    }
+
+    func testRecentTapsOutrankOlderOnesAndRoundTrip() throws {
+        let engine = try makeBundledEngine()
+        let now = Date()
+        engine.learnUserPhrase(syllables: ["li", "pin"], phrase: "里品")
+
+        var taps = engine.exportSelectionTaps()
+        taps["里品"] = [now.addingTimeInterval(-14 * 24 * 60 * 60).timeIntervalSince1970]
+        taps["礼品"] = [now.timeIntervalSince1970]
+        engine.loadSelectionTaps(taps)
+
+        XCTAssertEqual(engine.query("lipin").candidates.first?.text, "礼品")
+
+        let restored = try makeBundledEngine()
+        restored.loadUserPhrases(engine.exportUserPhrases())
+        restored.loadSelectionTaps(engine.exportSelectionTaps())
+        XCTAssertEqual(restored.query("lipin").candidates.first?.text, "礼品")
+        XCTAssertEqual(restored.query("lipin").candidates.dropFirst().first?.text, "里品")
+    }
 }
