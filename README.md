@@ -60,21 +60,36 @@ xcrun notarytool store-credentials VoiceInputNotary \
 make ios-deploy          # 编译并安装到 IOS_DEVICE_UDID 指定的手机
 ```
 
-Tailscale OTA（`:8466` → 本机 `127.0.0.1:18466`）默认不开，用完就关。需要临时给手机装一版时：
+Tailscale OTA（`:8466` → 本机 `127.0.0.1:18466`）默认不开，用完就关。需要临时给手机或 iPad 装一版时：
+
+```bash
+make ios-ota             # 归档 → 发行证书导出 → 打包 → 把 8466 指到本机服务
+```
+
+`make ios-ota` 依赖 `make ios-ipa`，会先起本机的文件服务（`package_ios_ipa.py --serve-only`）再指向它。如果服务没起，手动补：
 
 ```bash
 python3 scripts/package_ios_ipa.py --serve-only --host 127.0.0.1 --port 18466
-make ios-ota             # 打包并把 8466 指到上面的本机服务
 ```
+
+装的时候在设备 Safari 里打开 `https://scott-mac.tailfb4720.ts.net:8466/`，点安装链接走 `itms-services`。
+iPad 同样适用，不用先注册到开发者账号。
 
 关掉：
 
 ```bash
 tailscale serve --https=8466 off
-# 结束上面的 package_ios_ipa.py --serve-only
+# 结束 package_ios_ipa.py --serve-only 进程
 ```
 
 其它端口上的 Tailscale 代理不要动。`dist/ios-ota/` 只是上次打出来的安装包，服务停了就打不开。
+
+**OTA 包必须用发行证书签名。** 开发证书（Apple Development）签的包设备会报「无法验证完整性」，
+`make ios-ota` 用 `iOS/ExportOptions-OTA.plist` 走 archive + exportArchive，导出的是
+Apple Distribution 证书 + App Store 描述文件（不限设备 UDID）。
+
+设备族由 `IOS_TARGETED_DEVICE_FAMILY` 控制，默认 `1`（仅 iPhone）。OTA 构建用 `1,2` 同时支持 iPad。
+App Store 上架包保持默认 `1`，因为支持 iPad 会在上架时要求补 iPad 截图。
 
 自定义 transcribe.cpp 路径：
 
