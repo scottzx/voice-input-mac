@@ -10,7 +10,7 @@ if [[ -z "$DMG" || ! -f "$DMG" ]]; then
 fi
 
 if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
-    echo "error: 还没有公证登录（keychain profile: $PROFILE）" >&2
+    echo "error: 还没有公证登录（keychain profile: ${PROFILE}）" >&2
     echo "先到 https://appleid.apple.com 生成 App 专用密码，然后执行：" >&2
     echo >&2
     echo "  xcrun notarytool store-credentials $PROFILE \\" >&2
