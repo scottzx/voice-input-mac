@@ -47,11 +47,37 @@ ios-deploy: ios-proj
 	xcrun devicectl device process launch --timeout 30 --device "$(IOS_DEVICE_UDID)" work.1agents.VoiceInput
 
 IOS_OTA_BASE_URL ?= https://scott-mac.tailfb4720.ts.net:8466
+IOS_OTA_DEVICE_FAMILY ?= 1,2
+IOS_OTA_ARCHIVE ?= $(CURDIR)/tmp/ios-ota/VoiceInputiOS.xcarchive
+IOS_OTA_EXPORT ?= $(CURDIR)/tmp/ios-ota/export
+IOS_OTA_UNPACK ?= $(CURDIR)/tmp/ios-ota/unpack
+IOS_MARKETING_VERSION ?= 1.0.0
+IOS_BUILD_NUMBER ?= $(shell date +%Y%m%d%H%M)
+
+# OTA 网页分发必须用 Apple Distribution 发行证书签名：开发证书签的包在设备上
+# 会报「无法验证完整性」。这里走 archive + exportArchive，导出的是 App Store
+# 描述文件，不限制设备 UDID，iPad 无需先注册开发者账号。
 ios-ipa: ios-proj
+	IOS_TARGETED_DEVICE_FAMILY="$(IOS_OTA_DEVICE_FAMILY)" \
+	IOS_BUILD_NUMBER="$(IOS_BUILD_NUMBER)" \
+	IOS_MARKETING_VERSION="$(IOS_MARKETING_VERSION)" \
+		python3 scripts/generate_ios_xcodeproj.py
 	mkdir -p "$$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 	cp -f "/Users/scott/Documents/11-基础设施/ios-dev-signing/profiles/"*.mobileprovision "$$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/" 2>/dev/null || true
-	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -configuration Debug -destination "generic/platform=iOS" -derivedDataPath "$(IOS_DERIVED)" build
-	python3 scripts/package_ios_ipa.py --app "$(IOS_DERIVED)/Build/Products/Debug-iphoneos/VoiceInputiOS.app" --out-dir "$(CURDIR)/dist/ios-ota" --base-url "$(IOS_OTA_BASE_URL)"
+	rm -rf "$(IOS_OTA_ARCHIVE)" "$(IOS_OTA_EXPORT)"
+	mkdir -p "$(dir $(IOS_OTA_ARCHIVE))"
+	xcodebuild -project iOS/VoiceInputiOS.xcodeproj -scheme VoiceInputiOS -configuration Release \
+		-destination "generic/platform=iOS" -derivedDataPath "$(CURDIR)/tmp/ios-ota-derived" \
+		-archivePath "$(IOS_OTA_ARCHIVE)" archive
+	@set -a; [ -f /Users/scott/.appstoreconnect/voiceinput.env ] && . /Users/scott/.appstoreconnect/voiceinput.env; \
+	 [ -f "/Users/scott/Documents/11-基础设施/app-store-connect/voiceinput.env" ] && . "/Users/scott/Documents/11-基础设施/app-store-connect/voiceinput.env"; \
+	 set +a; \
+	 xcodebuild -exportArchive -archivePath "$(IOS_OTA_ARCHIVE)" -exportPath "$(IOS_OTA_EXPORT)" \
+		-exportOptionsPlist iOS/ExportOptions-OTA.plist -allowProvisioningUpdates \
+		-authenticationKeyPath "$$ASC_KEY_PATH" -authenticationKeyID "$$ASC_KEY_ID" -authenticationKeyIssuerID "$$ASC_ISSUER_ID"
+	rm -rf "$(IOS_OTA_UNPACK)" && mkdir -p "$(IOS_OTA_UNPACK)"
+	unzip -q -o "$(IOS_OTA_EXPORT)/VoiceInputiOS.ipa" -d "$(IOS_OTA_UNPACK)"
+	python3 scripts/package_ios_ipa.py --app "$(IOS_OTA_UNPACK)/Payload/VoiceInputiOS.app" --out-dir "$(CURDIR)/dist/ios-ota" --base-url "$(IOS_OTA_BASE_URL)"
 
 ios-ota: ios-ipa
 	tailscale serve --bg --https=8466 http://127.0.0.1:18466
