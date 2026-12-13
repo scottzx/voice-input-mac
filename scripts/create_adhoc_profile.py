@@ -21,6 +21,7 @@ import base64
 import json
 import os
 import pathlib
+import plistlib
 import time
 import urllib.error
 import urllib.request
@@ -105,8 +106,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--udid", action="append", required=True, help="device UDID (repeatable)")
     parser.add_argument("--name", default="VoiceInput OTA")
+    parser.add_argument("--device-class", default="IPAD", choices=["IPHONE", "IPAD"])
     parser.add_argument("--out-dir", default=str(pathlib.Path.home() / ".appstoreconnect" / "profiles"))
     args = parser.parse_args()
+    _ = args.device_class  # deviceClass cannot be set on CREATE; the portal infers it.
 
     env = load_env()
     token = jwt(env)
@@ -129,7 +132,6 @@ def main() -> None:
                 "name": f"OTA {udid[-6:]}",
                 "udid": udid,
                 "platform": "IOS",
-                "deviceClass": "IPAD" if args.name else "IPHONE",
             }}},
         )
         if status != 201:
@@ -148,18 +150,30 @@ def main() -> None:
     # 3. Create one Ad Hoc profile per bundle id: the API's `bundleId` relationship
     #    accepts a single bundle, but the app ships a host app plus two extensions.
     certificate_ids = distribution_certificate_ids(env, token)
+    import datetime
+
+    suffix = datetime.datetime.now().strftime("%Y%m%d%H%M")
     for identifier in BUNDLE_IDENTIFIERS:
-        profile_name = f"{args.name} ({identifier})"
-        # Reuse an existing profile with the same name (device set may have grown since).
+        profile_name = f"{args.name} ({identifier}) {suffix}"
+        # Reuse an existing ACTIVE profile only if it already contains every requested device.
         status, existing = api(
             env, token,
-            "/v1/profiles?filter[name]=" + quote(profile_name, safe="") + "&limit=10",
+            "/v1/profiles?filter[name]=" + quote(profile_name, safe="") + "&limit=20",
         )
         reused = None
         for candidate in existing.get("data", []) if isinstance(existing, dict) else []:
-            if candidate["attributes"].get("profileState") == "ACTIVE":
-                reused = candidate["id"]
-                break
+            if candidate["attributes"].get("profileState") != "ACTIVE":
+                continue
+            device_rel = (candidate.get("relationships", {}).get("devices") or {}).get("data") or []
+            content = (candidate.get("attributes") or {}).get("profileContent")
+            if content:
+                try:
+                    parsed = plistlib.loads(base64.b64decode(content))
+                    if set(parsed.get("ProvisionedDevices") or []) >= set(args.udid):
+                        reused = candidate["id"]
+                        break
+                except Exception:
+                    pass
         if reused:
             print(f"reusing existing profile for {identifier}: {reused}")
             profile_id = reused
