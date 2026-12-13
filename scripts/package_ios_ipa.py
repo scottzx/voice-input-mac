@@ -112,7 +112,10 @@ def package_ipa(app: Path, out_dir: Path, base_url: str, bundle_id: str) -> dict
                 ],
                 "metadata": {
                     "bundle-identifier": bundle_id,
-                    "bundle-version": version,
+                    # Must equal the app's CFBundleVersion (the build number), not the
+                    # marketing version — iOS rejects the install with "无法验证完整性"
+                    # when the manifest version does not match the bundled app.
+                    "bundle-version": build,
                     "kind": "software",
                     "title": title,
                 },

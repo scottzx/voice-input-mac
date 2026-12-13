@@ -79,6 +79,11 @@ ios-ipa: ios-proj
 	unzip -q -o "$(IOS_OTA_EXPORT)/VoiceInputiOS.ipa" -d "$(IOS_OTA_UNPACK)"
 	python3 scripts/package_ios_ipa.py --app "$(IOS_OTA_UNPACK)/Payload/VoiceInputiOS.app" --out-dir "$(CURDIR)/dist/ios-ota" --base-url "$(IOS_OTA_BASE_URL)"
 
+# 注册设备并创建 Ad Hoc 描述文件（itms-services 网页分发要求描述文件列出设备 UDID）。
+# 用法：make ios-adhoc-profile UDID=<设备UDID> [UDID2=...]
+ios-adhoc-profile:
+	python3 scripts/create_adhoc_profile.py $(foreach d,$(UDID),--udid $(d)) --name "VoiceInput iOS OTA AdHoc"
+
 ios-ota: ios-ipa
 	tailscale serve --bg --https=8466 http://127.0.0.1:18466
 
