@@ -73,7 +73,18 @@ python3 scripts/package_ios_ipa.py --serve-only --host 127.0.0.1 --port 18466
 ```
 
 装的时候在设备 Safari 里打开 `https://scott-mac.tailfb4720.ts.net:8466/`，点安装链接走 `itms-services`。
-iPad 同样适用，不用先注册到开发者账号。
+
+**首次装某台新设备前，先把它的 UDID 注册进描述文件**（Ad Hoc 必须列出设备 UDID，否则设备报「无法验证完整性」）：
+
+```bash
+make ios-adhoc-profile UDID=<设备UDID>
+```
+
+UDID 用 `idevice_id -l`（libimobiledevice）或 Xcode 的 Devices 窗口取，格式是 25 位带横线，
+例如 `00008103-0012195222A3001E`。iOS 16+ 设置里显示的 40 位十六进制值是 EUDID，后台不收。
+
+注册后要**重新导出**（描述文件的设备集变了）：`make ios-ota`。设备第一次装侧载应用还需要
+在「设置 › 通用 › VPN 与设备管理」里信任开发者证书，并按提示开启开发者模式。
 
 关掉：
 
@@ -84,9 +95,13 @@ tailscale serve --https=8466 off
 
 其它端口上的 Tailscale 代理不要动。`dist/ios-ota/` 只是上次打出来的安装包，服务停了就打不开。
 
-**OTA 包必须用发行证书签名。** 开发证书（Apple Development）签的包设备会报「无法验证完整性」，
-`make ios-ota` 用 `iOS/ExportOptions-OTA.plist` 走 archive + exportArchive，导出的是
-Apple Distribution 证书 + App Store 描述文件（不限设备 UDID）。
+**OTA 包必须用 Ad Hoc 签名。** 开发证书（Apple Development）签的包设备会报「无法验证完整性」；
+App Store 分发描述文件也不行，它只授权从 App Store 安装。`make ios-ota` 用
+`iOS/ExportOptions-OTA.plist` 走 archive + exportArchive（`method=ad-hoc`），导出的是
+Apple Distribution 证书 + Ad Hoc 描述文件（列出设备 UDID）。
+
+另外 manifest 里的 `bundle-version` 必须等于 App 的 `CFBundleVersion`（构建号），
+不是营销版本号，否则 iOS 同样拒装。
 
 设备族由 `IOS_TARGETED_DEVICE_FAMILY` 控制，默认 `1`（仅 iPhone）。OTA 构建用 `1,2` 同时支持 iPad。
 App Store 上架包保持默认 `1`，因为支持 iPad 会在上架时要求补 iPad 截图。
