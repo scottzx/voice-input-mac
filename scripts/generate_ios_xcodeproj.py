@@ -22,6 +22,9 @@ DEPLOYMENT_TARGET = "16.4"
 BUNDLE_PREFIX = "work.1agents.VoiceInput"
 MARKETING_VERSION = os.environ.get("IOS_MARKETING_VERSION", "1.0.0")
 BUILD_NUMBER = os.environ.get("IOS_BUILD_NUMBER", "1")
+# 1 = iPhone, 2 = iPad. OTA builds can include iPad ("1,2"); App Store builds stay iPhone-only
+# ("1") unless iPad screenshots are provided for the submission.
+TARGETED_DEVICE_FAMILY = os.environ.get("IOS_TARGETED_DEVICE_FAMILY", "1")
 
 
 def make_id(seed: str) -> str:
@@ -505,7 +508,7 @@ def generate() -> None:
         "SDKROOT": "iphoneos",
         "SUPPORTED_PLATFORMS": "iphoneos",
         "SWIFT_VERSION": "5.0",
-        "TARGETED_DEVICE_FAMILY": "1",
+        "TARGETED_DEVICE_FAMILY": TARGETED_DEVICE_FAMILY,
     }
 
     lines.append("\n/* Begin XCBuildConfiguration section */")
