@@ -4,10 +4,10 @@ Vendor/
 vendor/
 tmp/
 *.app
-dist/
+/dist/
 .DS_Store
-Resources/icon-candidates/
-Resources/models/
+/Resources/icon-candidates/
+/Resources/models/
 .1agents/
 .claude/
 .playwright-mcp/

@@ -1,9 +1,15 @@
 name: Publish npm (dsh-plugin)
 
 # 把 dsh-plugin/ 目录里的 DSH 插件包发布到 npm。
-# 需要仓库 secret：NPM_TOKEN（npmjs.com → Access Tokens → Automation，
-# scope 选 publish，package 至少覆盖 @1agents/dsh-plugin-voice-input-mac）。
+#
+# 需要仓库 secret：NPM_TOKEN（npmjs.com → Access Tokens → Automation）。
 # 打 tag 触发：git tag plugin-v0.1.0 && git push origin plugin-v0.1.0
+#
+# 注意两个坑：
+# 1. 包声明了 os: darwin / cpu: arm64，任何 npm install 自己的动作在 linux 上都会
+#    EBADPLATFORM 直接失败。所以这里不跑 npm ci —— 测试用 node --test 零依赖运行，
+#    构建产物 dist/ 已随源码提交。
+# 2. --provenance 需要 id-token: write，且只能对已提交的构建产物签名；这里保留。
 
 on:
   push:
@@ -25,9 +31,7 @@ concurrency:
 
 jobs:
   publish:
-    # 包在 package.json 里声明了 os: darwin / cpu: arm64，npm ci 在 linux/x64 上会
-    # 直接 EBADPLATFORM 拒绝安装自己，所以必须用 Apple Silicon runner。
-    runs-on: macos-14
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: dsh-plugin
@@ -48,9 +52,15 @@ jobs:
             if (tag !== version) { console.error(`tag ${tag} != version ${version}`); process.exit(1); }
           '
 
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
+      - name: 构建产物必须与源码一起提交
+        run: |
+          for f in dist/host.js dist/client.js; do
+            test -s "$f" || { echo "::error::缺少 $f —— 先在本地 npm run build 并提交"; exit 1; }
+          done
+
+      - name: 单测（零依赖，不需要 npm ci）
+        run: node --test tests/*.test.mjs
+
       - run: npm pack --dry-run
 
       - name: Publish
