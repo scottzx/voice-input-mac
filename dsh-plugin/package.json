@@ -11,6 +11,27 @@
     "arm64"
   ],
   "icon": "./icon.svg",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/scottzx/voice-input-mac.git",
+    "directory": "dsh-plugin"
+  },
+  "homepage": "https://github.com/scottzx/voice-input-mac/tree/main/dsh-plugin",
+  "bugs": {
+    "url": "https://github.com/scottzx/voice-input-mac/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "voice-input",
+    "dictation",
+    "macos",
+    "apple-silicon",
+    "sensevoice",
+    "offline",
+    "speech-to-text"
+  ],
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
