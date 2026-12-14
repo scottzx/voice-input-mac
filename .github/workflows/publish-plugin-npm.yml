@@ -25,7 +25,9 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    # 包在 package.json 里声明了 os: darwin / cpu: arm64，npm ci 在 linux/x64 上会
+    # 直接 EBADPLATFORM 拒绝安装自己，所以必须用 Apple Silicon runner。
+    runs-on: macos-14
     defaults:
       run:
         working-directory: dsh-plugin
