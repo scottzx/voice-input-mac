@@ -16,6 +16,34 @@ Apple Silicon Mac 专用的 DSH 语音输入插件，用于替换 DSH 对话输�
 - Node.js 20+
 - 已安装包含本机桥接能力的 `VoiceInputMac.app`（位于 `~/Applications/VoiceInputMac.app` 或 `/Applications/VoiceInputMac.app`）
 
+## 下载与安装（三步）
+
+### 1. 安装插件
+
+```bash
+# npm（推荐）
+dsh plugin --profile desktop add @1agents/dsh-plugin-voice-input-mac
+
+# 或者 GitHub Release 的 tarball（不需要 npm 凭据）
+dsh plugin --profile desktop add https://github.com/scottzx/voice-input-mac/releases/download/plugin-v0.1.0/1agents-dsh-plugin-voice-input-mac-0.1.0.tgz
+```
+
+安装后完全重启 DeepSeek Harness 即可生效。
+
+### 2. 安装本机 App
+
+插件需要一个常驻在菜单栏的 `VoiceInputMac.app`（真正做识别的是它，插件只是它的 DSH 遥控器）：
+
+- 下载：<https://github.com/scottzx/voice-input-mac/releases/tag/v0.4.0>（`VoiceInputMac-0.4.0.dmg`，Developer ID 已签名并完成 Apple 公证）
+- 双击挂载后把 `VoiceInputMac.app` 拖进「应用程序」
+
+### 3. 下载识别模型
+
+模型不在安装包里（约 241 MB），首次使用在 App 的「设置」页点 **「从 ModelScope 极速下载推荐模型 (SenseVoice)」**：
+
+- 源：`SenseVoiceSmall-Q8_0.gguf`（魔搭 ModelScope 镜像，下载后自动校验 SHA256）
+- 落到共享目录 `~/.transcribe_models/`，和 `@1agents/transcribe` CLI 共用同一份模型
+
 ## 构建与测试
 
 ```bash
@@ -24,24 +52,11 @@ npm run build
 npm test
 ```
 
-## 安装到 DSH
+## 发布
 
-### 本地源码安装（推荐开发/自用）
-
-```bash
-dsh plugin --profile desktop add /absolute/path/to/dsh-plugin
-```
-
-安装后完全重启 DeepSeek Harness 即可生效。
-
-### 发布到 npm（确认体验满意后）
+npm 包由仓库里的 GitHub Actions 发布（推 `plugin-v*` tag 触发，需要仓库 secret `NPM_TOKEN`）：
 
 ```bash
-npm publish --access public
-```
-
-发布后其他 Apple Silicon Mac 可直接安装：
-
-```bash
-dsh plugin --profile desktop add @1agents/dsh-plugin-voice-input-mac
+npm version patch
+git tag plugin-v0.1.1 && git push origin plugin-v0.1.1
 ```
