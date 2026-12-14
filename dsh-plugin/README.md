@@ -24,9 +24,11 @@ Apple Silicon Mac 专用的 DSH 语音输入插件，用于替换 DSH 对话输�
 # npm（推荐）
 dsh plugin --profile desktop add @1agents/dsh-plugin-voice-input-mac
 
-# 或者 GitHub Release 的 tarball（不需要 npm 凭据）
+# 或者 GitHub Release 的 tarball（同一份产物，可对照 dist.shasum 校验）
 dsh plugin --profile desktop add https://github.com/scottzx/voice-input-mac/releases/download/plugin-v0.1.0/1agents-dsh-plugin-voice-input-mac-0.1.0.tgz
 ```
+
+npm 包页：<https://www.npmjs.com/package/@1agents/dsh-plugin-voice-input-mac>
 
 安装后完全重启 DeepSeek Harness 即可生效。
 
