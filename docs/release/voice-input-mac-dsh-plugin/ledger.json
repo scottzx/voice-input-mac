@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "mode": "execute",
+  "observed_at": "2026-12-14T12:52:00Z",
+  "package": {
+    "repository": "https://github.com/scottzx/voice-input-mac",
+    "plugin_path": "dsh-plugin",
+    "name": "@1agents/dsh-plugin-voice-input-mac",
+    "version": "0.1.0",
+    "published_commit": "4c74114",
+    "artifact_url": "https://github.com/scottzx/voice-input-mac/releases/download/plugin-v0.1.0/1agents-dsh-plugin-voice-input-mac-0.1.0.tgz",
+    "artifact_sha256": "983e7195db1a67f3e507292e382e320ac991ca8f5979afdd7bb8b31ddfd070e9"
+  },
+  "channels": [
+    {
+      "id": "npm",
+      "status": "blocked",
+      "submission_url": null,
+      "receipt": null,
+      "listing_url": null,
+      "install_target": "@1agents/dsh-plugin-voice-input-mac@0.1.0",
+      "blockers": [
+        "本机 ~/.npmrc 的 npmjs token 与 3 个 GitHub 仓库 secret（scottzx/feature-blueprint、scottzx/session-reader）中的 NPM_TOKEN 均返回 401，CI 内 npm whoami 也 401：token 已过期/被吊销，需要重新签发。",
+        "npm 账号 scottzx 拥有 @1agents scope（npm view @1agents/transcribe maintainers = scottzx），但没有可用凭据时 PUT /@1agents%2fdsh-plugin-voice-input-mac 返回 404。"
+      ],
+      "next_action": "在 npmjs.com 新建 automation token（publish 权限，覆盖 @1agents/dsh-plugin-voice-input-mac 或整个 @1agents scope），然后执行 gh secret set NPM_TOKEN -R scottzx/voice-input-mac，再 git tag plugin-v0.1.1 && git push origin plugin-v0.1.1 触发仓库内 publish-plugin-npm.yml。",
+      "evidence_refs": ["npm-token-401-local", "npm-token-401-ci-session-reader", "npm-publish-404-feature-blueprint"]
+    },
+    {
+      "id": "canonical",
+      "status": "under_review",
+      "submission_url": "https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23046",
+      "receipt": "PR #23046 (OPEN, MERGEABLE), CI job 'check' queued at 2026-12-14T12:49Z",
+      "listing_url": null,
+      "install_target": "https://github.com/scottzx/voice-input-mac/releases/download/plugin-v0.1.0/1agents-dsh-plugin-voice-input-mac-0.1.0.tgz",
+      "blockers": [],
+      "next_action": "等 CI 通过与维护者合并；合并后在 https://awesome-dsh-plugin.com/plugins.json 核到条目，再按目录广告的安装串做一次全新 profile 验收。",
+      "evidence_refs": ["market-pr-23046", "market-local-validate"]
+    },
+    {
+      "id": "github-release",
+      "status": "listed",
+      "submission_url": "https://github.com/scottzx/voice-input-mac/releases/tag/plugin-v0.1.0",
+      "receipt": "release plugin-v0.1.0 已发布，含 1agents-dsh-plugin-voice-input-mac-0.1.0.tgz 与 SHA256SUMS",
+      "listing_url": "https://github.com/scottzx/voice-input-mac/releases/tag/plugin-v0.1.0",
+      "install_target": "https://github.com/scottzx/voice-input-mac/releases/download/plugin-v0.1.0/1agents-dsh-plugin-voice-input-mac-0.1.0.tgz",
+      "blockers": [],
+      "next_action": "无；已可作为插件与 App 的兜底下载源。",
+      "evidence_refs": ["release-plugin-0010", "release-app-0400"]
+    },
+    {
+      "id": "app-github-release",
+      "status": "listed",
+      "submission_url": "https://github.com/scottzx/voice-input-mac/releases/tag/v0.4.0",
+      "receipt": "release v0.4.0 由 draft 转为已发布，含 VoiceInputMac-0.4.0.dmg 与 SHA256SUMS",
+      "listing_url": "https://github.com/scottzx/voice-input-mac/releases/tag/v0.4.0",
+      "install_target": "https://github.com/scottzx/voice-input-mac/releases/download/v0.4.0/VoiceInputMac-0.4.0.dmg",
+      "blockers": [],
+      "next_action": "无；App 已签名+公证，模型由 App 内 ModelScope 一键下载。",
+      "evidence_refs": ["release-app-0400", "notary-accepted"]
+    },
+    {
+      "id": "dsh-marketplace-form",
+      "status": "unknown",
+      "submission_url": null,
+      "receipt": null,
+      "listing_url": null,
+      "install_target": "@1agents/dsh-plugin-voice-input-mac@0.1.0",
+      "blockers": [
+        "本机没有可连接的浏览器（bsk 扩展未连接），无法代填 https://dshmarketplace.dev/submit 表单。"
+      ],
+      "next_action": "npm 上架后由用户自行提交表单，或在有浏览器连接时补提。",
+      "evidence_refs": ["bsk-no-browser"]
+    }
+  ],
+  "actions": [
+    { "channel": "npm", "type": "publish", "executed": false, "reason": "现有 npm 凭据 401，需新 token。" },
+    { "channel": "canonical", "type": "submit", "executed": true, "reason": "PR #23046 已提交。" },
+    { "channel": "github-release", "type": "publish", "executed": true, "reason": "插件 tarball + SHA256SUMS 已挂 Release。" },
+    { "channel": "app-github-release", "type": "publish", "executed": true, "reason": "公证后的 DMG 已挂 Release 并取消 draft。" }
+  ],
+  "verification": {
+    "artifact_integrity": "verified",
+    "fresh_profile_install": "verified",
+    "fresh_profile_load": "not_run",
+    "market_search": "not_run"
+  },
+  "evidence": [
+    {
+      "id": "npm-token-401-local",
+      "source": "本地 curl https://registry.npmjs.org/-/whoami（Bearer token 来自 ~/.npmrc）",
+      "observed_at": "2026-12-14T12:30:13Z",
+      "kind": "live",
+      "claim": "HTTP 401，~/.npmrc 中 //registry.npmjs.org/:_authToken 已失效。"
+    },
+    {
+      "id": "npm-token-401-ci-session-reader",
+      "source": "https://github.com/scottzx/session-reader/actions/runs/49289350078",
+      "observed_at": "2026-12-14T12:45:49Z",
+      "kind": "live",
+      "claim": "CI 内 npm whoami 返回 401 Unauthorized，仓库 secret NPM_TOKEN 同样失效。"
+    },
+    {
+      "id": "npm-publish-404-feature-blueprint",
+      "source": "https://github.com/scottzx/feature-blueprint/actions/runs/49289000278",
+      "observed_at": "2026-12-14T12:43:55Z",
+      "kind": "live",
+      "claim": "npm publish 返回 404 Not Found - PUT https://registry.npmjs.org/@1agents%2fdsh-plugin-voice-input-mac。"
+    },
+    {
+      "id": "market-local-validate",
+      "source": "本地 node scripts/generate-readme.mjs（awesome-dsh-plugin/awesome-dsh-plugin）",
+      "observed_at": "2026-12-14T12:50:00Z",
+      "kind": "live",
+      "claim": "条目通过与 CI 同款的校验脚本，生成 15569 条（较提交前 +1），退出码 0。"
+    },
+    {
+      "id": "market-pr-23046",
+      "source": "https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23046",
+      "observed_at": "2026-12-14T12:52:00Z",
+      "kind": "live",
+      "claim": "PR 状态 OPEN、mergeable=MERGEABLE，CI check 已排队。"
+    },
+    {
+      "id": "release-plugin-0010",
+      "source": "https://github.com/scottzx/voice-input-mac/releases/tag/plugin-v0.1.0",
+      "observed_at": "2026-12-14T12:47:00Z",
+      "kind": "live",
+      "claim": "附件 1agents-dsh-plugin-voice-input-mac-0.1.0.tgz（16598 B）与 SHA256SUMS 可下载。"
+    },
+    {
+      "id": "release-app-0400",
+      "source": "https://github.com/scottzx/voice-input-mac/releases/tag/v0.4.0",
+      "observed_at": "2026-12-14T12:49:00Z",
+      "kind": "live",
+      "claim": "release 已发布（isDraft=false），附件 VoiceInputMac-0.4.0.dmg（14928514 B，SHA256 daa4b837…f95）。"
+    },
+    {
+      "id": "notary-accepted",
+      "source": "xcrun notarytool / stapler 本地校验 + spctl 评估",
+      "observed_at": "2026-12-14T12:48:30Z",
+      "kind": "live",
+      "claim": "notary submission e7979fc9 状态 Accepted，票据已 stapled；DMG 内 VoiceInputMac.app 经 spctl 判定 'accepted / Notarized Developer ID'。"
+    },
+    {
+      "id": "fresh-profile-install",
+      "source": "dsh plugin --profile voice-check add <release tarball>",
+      "observed_at": "2026-12-14T12:50:40Z",
+      "kind": "live",
+      "claim": "临时 profile 安装成功（@1agents/dsh-plugin-voice-input-mac 0.1.0），dist/client.js 与 dist/host.js 齐全，dsh --profile voice-check --dump-config 中出现 voice-input-mac 行。"
+    },
+    {
+      "id": "bsk-no-browser",
+      "source": "bsk doctor",
+      "observed_at": "2026-12-14T12:47:00Z",
+      "kind": "live",
+      "claim": "0 browsers connected，无法代填 DSH Marketplace 网页表单。"
+    }
+  ]
+}
