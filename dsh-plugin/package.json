@@ -1,6 +1,6 @@
 {
   "name": "@1agents/dsh-plugin-voice-input-mac",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Apple Silicon Mac 离线实时语音输入插件（Metal SenseVoice + VAD 自动分段 + 热词与润色），替换 DSH 输入框原生语音按钮。",
   "type": "module",
   "license": "MIT",
