@@ -125,10 +125,21 @@ export function createDraftSync() {
     pendingFallback = '';
   }
 
+  /**
+   * Drop the span anchors of a replaced draft (e.g. the user sent the message and the
+   * composer started a new draft) without losing text buffered while the editor
+   * refused edits. The next utterance re-anchors at the current caret.
+   */
+  function resetSpans() {
+    spans = [];
+    lastRev = null;
+  }
+
   return {
     applyUtterance,
     flushPendingFallback,
     reset,
+    resetSpans,
     getPendingFallback: () => pendingFallback,
     getSpans: () => spans.map((item) => ({ ...item })),
   };

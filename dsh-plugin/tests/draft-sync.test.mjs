@@ -39,6 +39,12 @@ function createMockComposer(initialText = '', initialCaret = initialText.length)
       caretStart = start;
       caretEnd = end;
     },
+    sendDraft() {
+      text = '';
+      caretStart = 0;
+      caretEnd = 0;
+      rev += 1;
+    },
   };
 }
 
@@ -126,4 +132,35 @@ test('captures pending fallback when editor is locked and flushes once unlocked'
   assert.equal(sync.flushPendingFallback(composer.actions), true);
   assert.equal(sync.getPendingFallback(), '');
   assert.equal(composer.getText(), '已有新内容');
+});
+
+test('keeps dictating after Send and flushes the buffered text into the fresh draft', () => {
+  const composer = createMockComposer('');
+  const sync = createDraftSync();
+
+  sync.applyUtterance({ utteranceId: 'u1', stage: 'final', text: '要发送的内容', glue: '' }, composer.actions);
+  assert.equal(composer.getText(), '要发送的内容');
+
+  // Clicking Send locks the composer and replaces the sent draft with an empty one.
+  composer.setLocked(true);
+  composer.sendDraft();
+
+  // Dictation is still running: text recognized while locked cannot be written yet.
+  const locked = sync.applyUtterance({ utteranceId: 'u2', stage: 'final', text: '发送之后说的', glue: '' }, composer.actions);
+  assert.equal(locked.applied, false);
+  assert.equal(sync.getPendingFallback(), '发送之后说的');
+  assert.equal(composer.getText(), '');
+
+  // The composer unlocks: stale spans of the sent draft are dropped, the buffer is kept.
+  composer.setLocked(false);
+  sync.resetSpans();
+  assert.equal(sync.getPendingFallback(), '发送之后说的');
+
+  // The buffer lands in the new draft.
+  assert.equal(sync.flushPendingFallback(composer.actions), true);
+  assert.equal(composer.getText(), '发送之后说的');
+
+  // The next utterance continues in the same new draft.
+  sync.applyUtterance({ utteranceId: 'u3', stage: 'final', text: '再补一句', glue: '' }, composer.actions);
+  assert.equal(composer.getText(), '发送之后说的再补一句');
 });

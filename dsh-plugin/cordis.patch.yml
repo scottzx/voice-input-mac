@@ -1,3 +1,9 @@
+# 这些 id 来自 `@deepseek-ai/dsh-experimental-voice-input-bundle`，只有当本 bundle 的
+# patch 层排在它之后时才命中（patch 只能改已存在的行，匹配不到会被跳过）。
+# 若本 bundle 排在前面（desktop profile 就是这种顺序），必须在 profile 自己的
+# cordis.patch.yml 里补一条 `- id: ui-voice-input / disabled: true`。
+# 即便漏了也不会再抛 slot 冲突：客户端用 priority -1 注册 conversation.input.activity，
+# 数值越小越先渲染，会遮蔽自带实现。
 - id: ui-voice-input
   disabled: true
 - id: speech-to-text-sensevoice

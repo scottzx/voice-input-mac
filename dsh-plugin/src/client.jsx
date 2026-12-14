@@ -12,6 +12,15 @@ import { createDraftSync } from './draft-sync.js';
 import { isWebMicAvailable, startWebMicStream } from './web-audio.js';
 
 const STYLE_ID = 'dsh-plugin-voice-input-mac-style';
+
+/**
+ * `conversation.input.activity` 是一个 single 槽位：同一优先级只能有一条注册，
+ * 重复注册会抛 `already has a registration at priority 0`。DSH 自带的
+ * `@deepseek-ai/dsh-experimental-client-ui-voice-input` 用默认优先级 0 注册同一条
+ * 槽位，因此这里用更低的优先级抢占：优先级数字越小越先渲染（lowest renders），
+ * 低优先级会遮蔽（shadow）自带实现，Mac 版始终是输入框里唯一的话筒按钮。
+ */
+const ACTIVITY_SLOT_PRIORITY = -1;
 const STYLE_CSS = `
 .vim-trigger { width: 28px; padding: 0; flex: none; }
 .vim-trigger-anchor { display: inline-flex; flex: none; }
@@ -245,10 +254,22 @@ function MacVoiceInput({ sessionId, inputActions, locked, onActiveChange, bridge
     };
   }, [sessionId]);
 
-  // If the composer locks (e.g. user clicked Send mid-dictation), flush and stop cleanly.
+  // Clicking Send locks the composer but must NOT stop dictation: the session keeps
+  // running and the user ends it by hand (stop button, Escape). While the composer is
+  // locked the editor refuses edits, so anything recognized in that window is buffered
+  // by the draft sync; once the composer unlocks, the stale spans of the sent draft are
+  // dropped and the buffered text is flushed into the fresh draft.
+  const lockedRef = useRef(locked);
   useEffect(() => {
-    if (locked && activeSessionRef.current && phase !== 'stopping') {
-      void finishSession();
+    const wasLocked = lockedRef.current;
+    lockedRef.current = locked;
+    if (!wasLocked || locked) return;
+    if (!activeSessionRef.current) return;
+    syncRef.current.resetSpans();
+    if (syncRef.current.flushPendingFallback(inputActionsRef.current)) {
+      setPendingText('');
+      setErrorMessage('');
+      setErrorCode('');
     }
   }, [locked]);
 
@@ -436,6 +457,12 @@ function MacVoiceInput({ sessionId, inputActions, locked, onActiveChange, bridge
           if (typeof ev.seq === 'number' && ev.seq > cursor) cursor = ev.seq;
 
           if (ev.type === 'utterance') {
+            // Text recognized while the composer was locked is buffered; flush it as
+            // soon as the editor accepts edits again, before the new utterance lands.
+            if (syncRef.current.getPendingFallback()
+              && syncRef.current.flushPendingFallback(inputActionsRef.current)) {
+              setPendingText('');
+            }
             const outcome = syncRef.current.applyUtterance(ev, inputActionsRef.current);
             if (outcome.pendingFallback) {
               setPendingText(outcome.pendingFallback);
@@ -665,6 +692,7 @@ export async function apply(ctx) {
       uiCtx.effect(() => uiCtx.slots.inject('conversation.input.activity', () => uiCtx.slots.register({
         name: 'conversation.input.activity',
         locale: NS,
+        priority: ACTIVITY_SLOT_PRIORITY,
         inject: () => ({ bridge }),
       }, MacVoiceInput)));
     },
