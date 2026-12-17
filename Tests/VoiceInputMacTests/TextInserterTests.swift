@@ -77,6 +77,33 @@ final class TextInserterTests: XCTestCase {
         XCTAssertFalse(TextInserter.insert("你好", isTrusted: true, viaAX: { _ in false }, viaClipboard: { _ in false }))
     }
 
+    func testAXWriteIgnoredWithMovedCaretFallsBackToPaste() {
+        // Chromium/Electron apps often collapse or move the caret when they swallow an AX write.
+        // The text itself is unchanged, so the write never landed and the ⌘V fallback must run —
+        // otherwise the recognised sentence silently disappears from the screen.
+        let outcome = TextInserter.evaluateAXDirectWrite(
+            writtenText: "识别内容",
+            beforeValue: "已有内容",
+            beforeRange: NSRange(location: 4, length: 0),
+            afterValue: "已有内容",
+            afterRange: NSRange(location: 0, length: 0)
+        )
+        XCTAssertEqual(outcome, .unchangedFallbackToPaste)
+    }
+
+    func testAXWriteAppliedWithMovedCaretIsVerified() {
+        // The app inserted the text but moved the caret (auto spacing, IME, …): treat it as
+        // applied so the same text is never pasted a second time.
+        let outcome = TextInserter.evaluateAXDirectWrite(
+            writtenText: "识别内容",
+            beforeValue: "已有内容",
+            beforeRange: NSRange(location: 4, length: 0),
+            afterValue: "已有内容识别内容",
+            afterRange: NSRange(location: 0, length: 0)
+        )
+        XCTAssertEqual(outcome, .verified)
+    }
+
     func testNoPermissionDoesNotAttemptInsertion() {
         XCTAssertFalse(TextInserter.insert("你好", isTrusted: false, viaAX: { _ in
             XCTFail("没有辅助功能权限")
@@ -152,6 +179,34 @@ final class TextInserterTests: XCTestCase {
 
         XCTAssertEqual(inserter.lastReplaceMode, "axSelect")
         XCTAssertEqual(events, ["select:\(oldTail)", "ins:润色后的整段文字"])
+    }
+
+    @MainActor
+    func testApplyReportsAcceptedWriteToTheCaller() async {
+        var outcome: Bool?
+        let inserter = TextInserter(
+            pasteSettleSeconds: 0.01,
+            backspaceSettleProvider: { _ in 0.02 },
+            deleteExecutor: { _ in true },
+            insertExecutor: { _ in true }
+        )
+        XCTAssertTrue(inserter.apply(.insert("写入成功")) { outcome = $0 })
+        await inserter.waitUntilIdle()
+        XCTAssertEqual(outcome, true)
+    }
+
+    @MainActor
+    func testApplyReportsRefusedWriteToTheCaller() async {
+        var outcome: Bool?
+        let inserter = TextInserter(
+            pasteSettleSeconds: 0.01,
+            backspaceSettleProvider: { _ in 0.02 },
+            deleteExecutor: { _ in true },
+            insertExecutor: { _ in false }
+        )
+        XCTAssertTrue(inserter.apply(.insert("写不进去")) { outcome = $0 })
+        await inserter.waitUntilIdle()
+        XCTAssertEqual(outcome, false)
     }
 
     @MainActor

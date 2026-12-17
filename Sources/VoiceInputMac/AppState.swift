@@ -1328,7 +1328,16 @@ final class AppState: ObservableObject {
             case .insert(let t): opKind = "insert(\(t.count))"
             case .replace(let del, let ins): opKind = "replace(del=\(del),ins=\(ins.count))"
             }
-            wrote = inserter.apply(operation, expectedDeletedText: inlineEditor.lastReplacedText)
+            wrote = inserter.apply(operation, expectedDeletedText: inlineEditor.lastReplacedText) { [weak self] accepted in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let insertTag = self.inserter.lastInsertMode.isEmpty ? "" : " imode=\(self.inserter.lastInsertMode)"
+                    Self.diagLogger.notice("utteranceWrite stage=\(update.stage.rawValue, privacy: .public) id=\(String(update.utteranceId.prefix(6)), privacy: .public) accepted=\(accepted, privacy: .public)\(insertTag, privacy: .public) pmode=\(self.inserter.lastPasteStatus.rawValue, privacy: .public) rmode=\(self.inserter.lastReplaceMode, privacy: .public)")
+                    if !accepted {
+                        self.errorMessage = "识别成功，但没能确认写入当前输入框：目标 App 可能忽略了这次粘贴。请在目标 App 里点一下输入框再试。"
+                    }
+                }
+            }
             lastInlineEditAt = Date()
         } else {
             opKind = "none"

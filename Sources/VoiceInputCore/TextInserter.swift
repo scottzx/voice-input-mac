@@ -9,11 +9,15 @@ public final class TextInserter {
     private struct QueuedOperation {
         let operation: InlineTextOperation
         let expectedDeletedText: String?
+        let completion: ((Bool) -> Void)?
     }
 
     private var savedPasteboardItems: [NSPasteboardItem]?
     private var lastPasteChangeCount: Int?
     private var restoreWorkItem: DispatchWorkItem?
+    /// Incremented for every clipboard paste so a superseded paste can tell that it no longer
+    /// owns the pasteboard.
+    private var pasteGeneration: Int = 0
     private var opQueue: [QueuedOperation] = []
     private var isProcessingOp = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -27,6 +31,29 @@ public final class TextInserter {
     private let insertExecutor: ((String) -> Bool)?
     public private(set) var lastReplaceMode: String = ""
     public private(set) var lastInsertMode: String = ""
+
+    /// How long the user's clipboard is held before it is restored after a ⌘V paste.
+    ///
+    /// The target app reads the pasteboard when it *handles* ⌘V, which can happen well after
+    /// we posted the keystroke. Restoring earlier makes a slow app paste the OLD clipboard
+    /// content instead of the dictation text.
+    private static let clipboardRestoreGrace: TimeInterval = 2.0
+    /// How long we wait for the target app to reflect a pasted text before giving up.
+    private static let pasteVerifyTimeout: TimeInterval = 0.4
+    private static let pasteVerifyInterval: TimeInterval = 0.02
+
+    /// Outcome of the most recent clipboard paste, for diagnostics.
+    public enum PasteStatus: String, Sendable {
+        /// No clipboard paste has been attempted yet.
+        case notAttempted
+        /// The target app's AX text contains the pasted string.
+        case confirmed
+        /// The target app does not expose readable AX text, so the paste cannot be verified.
+        case unverifiable
+        /// The target app's AX text never changed after the paste.
+        case notConfirmed
+    }
+    public private(set) var lastPasteStatus: PasteStatus = .notAttempted
 
     public init() {
         self.pasteSettleSeconds = 0.075
@@ -99,6 +126,8 @@ public final class TextInserter {
     /// Insert at the current caret. Prefers verified native Accessibility direct write
     /// (`kAXSelectedTextAttribute`), falling back to clipboard `⌘V` when the target app does not
     /// expose verifiable AX text or ignores AX writes (e.g. Electron / Chromium / WeChat).
+    ///
+    /// Returns true when the write was *accepted* (AX write verified, or the `⌘V` was posted).
     @discardableResult
     public func insert(_ text: String) -> Bool {
         var usedMode = ""
@@ -122,6 +151,33 @@ public final class TextInserter {
             lastInsertMode = usedMode
         }
         return ok
+    }
+
+    /// Insert at the caret and report the outcome through `completion`.
+    ///
+    /// The completion fires on the main queue once the write is known: `true` when the text
+    /// was accepted by the target (AX write verified, or the `⌘V` was posted and the target
+    /// either confirmed it or does not expose readable AX text), `false` when the write could
+    /// not be performed at all. Callers use it to tell the user that an utterance was
+    /// recognised but never reached the input field, instead of failing silently.
+    func insertVerifying(_ text: String, completion: @escaping (Bool) -> Void) {
+        guard !text.isEmpty else {
+            completion(true)
+            return
+        }
+        guard isTrusted else {
+            completion(false)
+            return
+        }
+        if insertViaAX(text) {
+            lastInsertMode = "axDirect"
+            completion(true)
+            return
+        }
+        lastInsertMode = "clipboard"
+        pasteViaClipboard(text) { accepted in
+            completion(accepted)
+        }
     }
 
     /// Sends `count` synthetic Backspace (`kVK_Delete`) keystrokes tagged with `syntheticEventMagic`.
@@ -154,11 +210,20 @@ public final class TextInserter {
     /// a single `⌘V` (zero synthetic Backspaces), falling back to paced Backspace batches verified
     /// via AX readback before pasting.
     @discardableResult
-    public func apply(_ operation: InlineTextOperation, expectedDeletedText: String? = nil) -> Bool {
+    public func apply(
+        _ operation: InlineTextOperation,
+        expectedDeletedText: String? = nil,
+        completion: ((Bool) -> Void)? = nil
+    ) -> Bool {
         if deleteExecutor == nil && insertExecutor == nil && !isTrusted {
+            completion?(false)
             return false
         }
-        opQueue.append(QueuedOperation(operation: operation, expectedDeletedText: expectedDeletedText))
+        opQueue.append(QueuedOperation(
+            operation: operation,
+            expectedDeletedText: expectedDeletedText,
+            completion: completion
+        ))
         if !isProcessingOp {
             drainOperationQueue()
         }
@@ -183,10 +248,16 @@ public final class TextInserter {
             if let custom = self.deleteExecutor { return custom(count) }
             return self.deleteBackward(count: count)
         }
-        let runInsert: (String) -> Bool = { [weak self] text in
-            guard let self else { return false }
-            if let custom = self.insertExecutor { return custom(text) }
-            return self.insert(text)
+        let runInsertVerifying: (String, @escaping (Bool) -> Void) -> Void = { [weak self] text, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            if let custom = self.insertExecutor {
+                completion(custom(text))
+                return
+            }
+            self.insertVerifying(text, completion: completion)
         }
         let runSelectTrailing: (String) -> Bool = { [weak self] target in
             guard let self else { return false }
@@ -204,13 +275,20 @@ public final class TextInserter {
         switch item.operation {
         case .insert(let text):
             guard !text.isEmpty else {
+                item.completion?(true)
                 drainOperationQueue()
                 return
             }
             lastInsertMode = ""
-            _ = runInsert(text)
-            let delay = (lastInsertMode == "axDirect") ? 0 : pasteSettleSeconds
-            scheduleNextOp(after: delay)
+            // The next operation only starts once this write is known to have landed, so a
+            // following paste can never overwrite the pasteboard before the target app read it.
+            runInsertVerifying(text) { [weak self] accepted in
+                guard let self else { return }
+                item.completion?(accepted)
+                let delay = (self.lastInsertMode == "axDirect") ? 0 : self.pasteSettleSeconds
+                self.scheduleNextOp(after: delay)
+            }
+            return
 
         case .replace(let deleteCount, let insertText):
             // Fast path: atomically select the exact trailing text via AX and replace via verified
@@ -222,18 +300,23 @@ public final class TextInserter {
                 if insertText.isEmpty {
                     if deleteExecutor == nil && insertExecutor == nil && insertViaAX("") {
                         lastReplaceMode = "axDirect"
+                        item.completion?(true)
                         scheduleNextOp(after: 0)
                     } else {
                         lastReplaceMode = "axSelect"
                         _ = runDelete(1)
+                        item.completion?(true)
                         scheduleNextOp(after: 0.05)
                     }
                 } else {
                     lastInsertMode = ""
-                    _ = runInsert(insertText)
+                    runInsertVerifying(insertText) { [weak self] accepted in
+                        guard let self else { return }
+                        item.completion?(accepted)
+                        let delay = (self.lastInsertMode == "axDirect") ? 0 : self.pasteSettleSeconds
+                        self.scheduleNextOp(after: delay)
+                    }
                     lastReplaceMode = (lastInsertMode == "axDirect") ? "axDirect" : "axSelect"
-                    let delay = (lastInsertMode == "axDirect") ? 0 : pasteSettleSeconds
-                    scheduleNextOp(after: delay)
                 }
                 return
             }
@@ -258,10 +341,14 @@ public final class TextInserter {
                 let finishReplace = { [weak self] in
                     guard let self else { return }
                     if insertText.isEmpty {
+                        item.completion?(true)
                         self.drainOperationQueue()
                     } else {
-                        _ = runInsert(insertText)
-                        self.scheduleNextOp(after: self.pasteSettleSeconds)
+                        runInsertVerifying(insertText) { [weak self] accepted in
+                            guard let self else { return }
+                            item.completion?(accepted)
+                            self.scheduleNextOp(after: self.pasteSettleSeconds)
+                        }
                     }
                 }
 
@@ -457,7 +544,10 @@ public final class TextInserter {
 
     /// Evaluates whether setting `kAXSelectedTextAttribute` to `writtenText` actually mutated the control.
     /// - `.verified`: value & slice match the expected post-write state.
-    /// - `.unchangedFallbackToPaste`: value & selection did not change at all (silent Chromium/Electron no-op) → safe to fall back to `⌘V`.
+    /// - `.unchangedFallbackToPaste`: the control's text did not change at all → the write was
+    ///   ignored, so the `⌘V` fallback is safe. The caret may still have moved (apps collapse the
+    ///   selection when they swallow the write), so the *text* — not the caret — is the decisive
+    ///   signal here.
     /// - `.mutatedDoNotDoubleInsert`: control changed (e.g. normalized newlines/auto-formatted) → treat as applied to avoid double insertion.
     static func evaluateAXDirectWrite(
         writtenText: String,
@@ -482,9 +572,18 @@ public final class TextInserter {
             }
         }
 
-        if afterValue == beforeValue && afterRange == beforeRange {
+        // The text is byte-identical to the pre-write state → the control ignored the write.
+        // Fall back to ⌘V even when the caret moved, otherwise the dictation silently vanishes.
+        if afterValue == beforeValue {
             return .unchangedFallbackToPaste
         }
+
+        // The control changed the text and our text is part of it → the write landed, the app
+        // only normalised something around it (whitespace, punctuation, caret position).
+        if !writtenText.isEmpty, afterValue.contains(writtenText) {
+            return .verified
+        }
+
         return .mutatedDoNotDoubleInsert
     }
 
@@ -519,16 +618,32 @@ public final class TextInserter {
     }
 
     /// Read selection by simulating ⌘C and observing the pasteboard.
+    ///
+    /// The simulated ⌘C overwrites the user's clipboard, so the original content is restored
+    /// afterwards — otherwise a later dictation would paste whatever was selected instead of
+    /// the recorded text, and the user's copied content would be lost.
     public func readSelectionViaClipboard() -> String? {
         guard isTrusted else { return nil }
         let board = NSPasteboard.general
         let initialChangeCount = board.changeCount
+        let savedItems = Self.snapshotPasteboard(board)
 
         guard sendCopyShortcut() else { return nil }
 
         let start = Date()
         while board.changeCount == initialChangeCount && Date().timeIntervalSince(start) < 0.15 {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+
+        let copiedChangeCount = board.changeCount
+        defer {
+            // Nothing was copied, or the user copied something else meanwhile: keep theirs.
+            if copiedChangeCount != initialChangeCount, board.changeCount == copiedChangeCount {
+                board.clearContents()
+                if !savedItems.isEmpty {
+                    board.writeObjects(savedItems)
+                }
+            }
         }
 
         guard board.changeCount != initialChangeCount else {
@@ -705,60 +820,178 @@ public final class TextInserter {
         return (value, NSRange(location: cfRange.location, length: cfRange.length))
     }
 
-    private func pasteViaClipboard(_ text: String) -> Bool {
-        guard let source = CGEventSource(stateID: .privateState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
+    /// Writes `text` to the general pasteboard, posts `⌘V` and then verifies that the target
+    /// app actually consumed it.
+    ///
+    /// The user's original clipboard is only restored once the target had a chance to read our
+    /// text — restoring it earlier is what made a slow app paste the *old* clipboard content
+    /// instead of the dictation.
+    ///
+    /// `completion` receives `true` when the paste was accepted.
+    @discardableResult
+    private func pasteViaClipboard(_ text: String, completion: ((Bool) -> Void)? = nil) -> Bool {
+        guard let source = CGEventSource(stateID: .privateState) else {
+            completion?(false)
             return false
         }
 
         let board = NSPasteboard.general
         // Preserve the user's original clipboard across back-to-back streaming pastes.
         if savedPasteboardItems == nil || board.changeCount != lastPasteChangeCount {
-            savedPasteboardItems = board.pasteboardItems?.map { item in
-                let copy = NSPasteboardItem()
-                for type in item.types {
-                    if let data = item.data(forType: type) {
-                        copy.setData(data, forType: type)
-                    }
-                }
-                return copy
-            } ?? []
+            savedPasteboardItems = Self.snapshotPasteboard(board)
         }
         let originalItems = savedPasteboardItems ?? []
+        let beforeValue = focusedAXValue()
+
+        pasteGeneration += 1
+        let generation = pasteGeneration
+        restoreWorkItem?.cancel()
         board.clearContents()
         guard board.setString(text, forType: .string) else {
-            board.writeObjects(originalItems)
+            if !originalItems.isEmpty { board.writeObjects(originalItems) }
             savedPasteboardItems = nil
             lastPasteChangeCount = nil
+            lastPasteStatus = .notConfirmed
+            completion?(false)
             return false
         }
         let changeCount = board.changeCount
         lastPasteChangeCount = changeCount
+
+        postPasteKeystroke(source: source)
+        verifyPaste(
+            text,
+            beforeValue: beforeValue,
+            changeCount: changeCount,
+            originalItems: originalItems,
+            generation: generation,
+            completion: completion
+        )
+        return true
+    }
+
+    private func postPasteKeystroke(source: CGEventSource) {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
+            return
+        }
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
         up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
         down.post(tap: .cgSessionEventTap)
         up.post(tap: .cgSessionEventTap)
+    }
 
+    /// Polls the focused control's AX text until it contains `text`, the target stops exposing
+    /// readable AX text, or the timeout expires.
+    private func verifyPaste(
+        _ text: String,
+        beforeValue: String?,
+        changeCount: Int,
+        originalItems: [NSPasteboardItem],
+        generation: Int,
+        completion: ((Bool) -> Void)?
+    ) {
+        guard isTrusted, let element = focusedElement(), !isSecureElement(element) else {
+            finishPaste(status: .unverifiable, changeCount: changeCount, originalItems: originalItems, generation: generation, completion: completion)
+            return
+        }
+        let deadline = Date().addingTimeInterval(Self.pasteVerifyTimeout)
+        func poll() {
+            guard let current = axValue(of: element) else {
+                finishPaste(status: .unverifiable, changeCount: changeCount, originalItems: originalItems, generation: generation, completion: completion)
+                return
+            }
+            if current.contains(text) {
+                finishPaste(status: .confirmed, changeCount: changeCount, originalItems: originalItems, generation: generation, completion: completion)
+                return
+            }
+            if Date() >= deadline {
+                // The field never changed → the app swallowed the paste. If it did change we
+                // cannot map the difference back (auto-correct, smart quotes, …) and assume the
+                // text landed, because a ⌘V fallback would insert it twice.
+                let changed = beforeValue == nil || current != beforeValue!
+                finishPaste(
+                    status: changed ? .unverifiable : .notConfirmed,
+                    changeCount: changeCount,
+                    originalItems: originalItems,
+                    generation: generation,
+                    completion: completion
+                )
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteVerifyInterval, execute: poll)
+        }
+        poll()
+    }
+
+    private func finishPaste(
+        status: PasteStatus,
+        changeCount: Int,
+        originalItems: [NSPasteboardItem],
+        generation: Int,
+        completion: ((Bool) -> Void)?
+    ) {
+        lastPasteStatus = status
+        // A newer paste superseded this one: it owns the pasteboard now, so this one must not
+        // restore the user's clipboard over the text the target app has not read yet.
+        guard generation == pasteGeneration else {
+            completion?(status != .notConfirmed)
+            return
+        }
+        // Only restore the user's clipboard once the target had time to read our text.
+        let delay: TimeInterval = (status == .confirmed) ? 0.05 : Self.clipboardRestoreGrace
         restoreWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            defer {
-                self.savedPasteboardItems = nil
-                self.lastPasteChangeCount = nil
-                self.restoreWorkItem = nil
-            }
-            // A newer copy operation belongs to the user; do not overwrite it.
-            guard board.changeCount == changeCount else { return }
-            board.clearContents()
-            if !originalItems.isEmpty {
-                board.writeObjects(originalItems)
-            }
+            self?.restoreClipboard(changeCount: changeCount, originalItems: originalItems)
         }
         restoreWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
-        return true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        completion?(status != .notConfirmed)
+    }
+
+    private func restoreClipboard(changeCount: Int, originalItems: [NSPasteboardItem]) {
+        defer {
+            savedPasteboardItems = nil
+            lastPasteChangeCount = nil
+            restoreWorkItem = nil
+        }
+        let board = NSPasteboard.general
+        // A newer copy operation belongs to the user; do not overwrite it.
+        guard board.changeCount == changeCount else { return }
+        board.clearContents()
+        if !originalItems.isEmpty {
+            board.writeObjects(originalItems)
+        }
+    }
+
+    /// Snapshot of the pasteboard contents, so the user's clipboard can be restored later.
+    private static func snapshotPasteboard(_ board: NSPasteboard) -> [NSPasteboardItem] {
+        board.pasteboardItems?.map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    copy.setData(data, forType: type)
+                }
+            }
+            return copy
+        } ?? []
+    }
+
+    /// Current AX text of the focused control, or nil when it does not expose one.
+    private func focusedAXValue() -> String? {
+        guard isTrusted, let element = focusedElement(), !isSecureElement(element) else { return nil }
+        return axValue(of: element)
+    }
+
+    /// AX text of a control, independent of whether it exposes a selection range.
+    private func axValue(of element: AXUIElement) -> String? {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let value = valueRef as? String else {
+            return nil
+        }
+        return value
     }
 }
