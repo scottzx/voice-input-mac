@@ -91,6 +91,74 @@ public final class SileroVAD: @unchecked Sendable {
     private var speechRun = 0
     private var silenceRun = 0
     private var preSpeechSilenceRun = 0
+    #if DEBUG
+    /// Captures 288 ms silence snapshots during live dictation for Smart Turn M0 evaluation.
+    public struct DebugPauseProbe: Sendable, Equatable {
+        public let probeId: String
+        public let trailingPCM: [Float]
+        public let silenceMs: Int
+        public let utteranceDurationMs: Int
+        public let capturedAt: Date
+
+        public init(
+            probeId: String,
+            trailingPCM: [Float],
+            silenceMs: Int,
+            utteranceDurationMs: Int,
+            capturedAt: Date
+        ) {
+            self.probeId = probeId
+            self.trailingPCM = trailingPCM
+            self.silenceMs = silenceMs
+            self.utteranceDurationMs = utteranceDurationMs
+            self.capturedAt = capturedAt
+        }
+    }
+
+    public enum DebugPauseOutcome: String, Codable, Sendable {
+        case resumedInUtterance = "resumed_in_utterance"
+        case endedQuickRestart = "ended_quick_restart"
+        case endedIdle = "ended_idle"
+        case flushedByUser = "flushed_by_user"
+        case discardedShort = "discarded_short"
+
+        public var suggestedLabel: String {
+            switch self {
+            case .resumedInUtterance, .endedQuickRestart: return "incomplete"
+            case .endedIdle: return "complete"
+            case .flushedByUser, .discardedShort: return "unknown"
+            }
+        }
+    }
+
+    public struct DebugResolvedPauseProbe: Sendable, Equatable {
+        public let probe: DebugPauseProbe
+        public let outcome: DebugPauseOutcome
+        public let resumeGapMs: Int?
+
+        public init(probe: DebugPauseProbe, outcome: DebugPauseOutcome, resumeGapMs: Int? = nil) {
+            self.probe = probe
+            self.outcome = outcome
+            self.resumeGapMs = resumeGapMs
+        }
+    }
+
+    /// 288 ms (9 * 32 ms) silence probe point matching Smart Turn Stage-2 trigger.
+    public static let debugProbeSilenceMs = 288
+    public static let debugMinProbeSpeechMs = 600
+    public static let debugProbeTrailingWindowMs = 3_500
+
+    private var pendingDebugProbe: DebugPauseProbe?
+    private var resolvedDebugProbes: [DebugResolvedPauseProbe] = []
+
+    /// Drains any resolved debug pause probes produced during recent `process` / `flush` calls.
+    public func takeDebugPauseProbes() -> [DebugResolvedPauseProbe] {
+        guard !resolvedDebugProbes.isEmpty else { return [] }
+        let out = resolvedDebugProbes
+        resolvedDebugProbes.removeAll(keepingCapacity: true)
+        return out
+    }
+    #endif
 
     /// Locates the bundled `SileroVAD.mlmodelc` across macOS `.app`, iOS `.app`, and SwiftPM tests.
     public static func locateModelURL() -> URL? {
@@ -144,6 +212,10 @@ public final class SileroVAD: @unchecked Sendable {
         speechRun = 0
         silenceRun = 0
         preSpeechSilenceRun = 0
+        #if DEBUG
+        pendingDebugProbe = nil
+        resolvedDebugProbes.removeAll(keepingCapacity: true)
+        #endif
         context = [Float](repeating: 0, count: config.contextSamples)
         if let h = try? Self.makeZeroState(), let c = try? Self.makeZeroState() {
             hiddenState = h
@@ -206,6 +278,12 @@ public final class SileroVAD: @unchecked Sendable {
             return nil
         }
         inSpeech = false
+        #if DEBUG
+        if let probe = pendingDebugProbe {
+            pendingDebugProbe = nil
+            resolvedDebugProbes.append(DebugResolvedPauseProbe(probe: probe, outcome: .flushedByUser, resumeGapMs: nil))
+        }
+        #endif
         let pcm = utterance
         utterance.removeAll(keepingCapacity: true)
         if pcm.count < config.minUtteranceSamples {
@@ -272,9 +350,35 @@ public final class SileroVAD: @unchecked Sendable {
 
         utterance.append(contentsOf: chunk)
         if prob >= config.endThreshold {
+            #if DEBUG
+            if let probe = pendingDebugProbe {
+                let gapMs = silenceRun * config.chunkMs
+                pendingDebugProbe = nil
+                resolvedDebugProbes.append(
+                    DebugResolvedPauseProbe(probe: probe, outcome: .resumedInUtterance, resumeGapMs: gapMs)
+                )
+            }
+            #endif
             silenceRun = 0
         } else {
             silenceRun += 1
+            #if DEBUG
+            let probeFrames = max(1, (Self.debugProbeSilenceMs + config.chunkMs - 1) / config.chunkMs)
+            let minSpeechSamples = config.sampleRate * Self.debugMinProbeSpeechMs / 1000
+            if pendingDebugProbe == nil,
+               silenceRun == probeFrames,
+               utterance.count >= minSpeechSamples {
+                let maxWindow = config.sampleRate * Self.debugProbeTrailingWindowMs / 1000
+                let tail = utterance.count > maxWindow ? Array(utterance.suffix(maxWindow)) : utterance
+                pendingDebugProbe = DebugPauseProbe(
+                    probeId: UUID().uuidString,
+                    trailingPCM: tail,
+                    silenceMs: silenceRun * config.chunkMs,
+                    utteranceDurationMs: utterance.count * 1000 / max(1, config.sampleRate),
+                    capturedAt: Date()
+                )
+            }
+            #endif
         }
 
         if utterance.count >= config.maxUtteranceSamples {
@@ -345,8 +449,20 @@ public final class SileroVAD: @unchecked Sendable {
         utterance.removeAll(keepingCapacity: true)
         preRoll.removeAll(keepingCapacity: true)
         if pcm.count < config.minUtteranceSamples {
+            #if DEBUG
+            if let probe = pendingDebugProbe {
+                pendingDebugProbe = nil
+                resolvedDebugProbes.append(DebugResolvedPauseProbe(probe: probe, outcome: .discardedShort, resumeGapMs: nil))
+            }
+            #endif
             return .discardedShort
         }
+        #if DEBUG
+        if let probe = pendingDebugProbe {
+            pendingDebugProbe = nil
+            resolvedDebugProbes.append(DebugResolvedPauseProbe(probe: probe, outcome: .endedIdle, resumeGapMs: nil))
+        }
+        #endif
         return .speechEnd(pcm: pcm)
     }
 

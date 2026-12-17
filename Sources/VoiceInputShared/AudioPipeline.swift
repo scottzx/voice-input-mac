@@ -13,6 +13,10 @@ public final class AudioPipeline: @unchecked Sendable {
         public var endGate: Float
         /// Neural speech probability (`0...1`) when Silero VAD is active, else `0`.
         public var speechProbability: Float
+        #if DEBUG
+        /// Debug-only 288 ms silence snapshots resolved during this audio chunk.
+        public var debugPauseProbes: [SileroVAD.DebugResolvedPauseProbe]
+        #endif
 
         public init(
             events: [EnergyVAD.Event],
@@ -32,6 +36,9 @@ public final class AudioPipeline: @unchecked Sendable {
             self.startGate = startGate
             self.endGate = endGate
             self.speechProbability = speechProbability
+            #if DEBUG
+            self.debugPauseProbes = []
+            #endif
         }
     }
 
@@ -91,18 +98,20 @@ public final class AudioPipeline: @unchecked Sendable {
         queue.async {
             if let silero = self.sileroVAD {
                 let events = silero.process(samples)
-                then(
-                    Snapshot(
-                        events: events,
-                        rms: silero.lastRMS,
-                        inSpeech: silero.inSpeech,
-                        voiceLikely: silero.lastVoiceLikely,
-                        noiseFloor: 0,
-                        startGate: silero.config.startThreshold,
-                        endGate: silero.config.endThreshold,
-                        speechProbability: silero.lastSpeechProbability
-                    )
+                var snap = Snapshot(
+                    events: events,
+                    rms: silero.lastRMS,
+                    inSpeech: silero.inSpeech,
+                    voiceLikely: silero.lastVoiceLikely,
+                    noiseFloor: 0,
+                    startGate: silero.config.startThreshold,
+                    endGate: silero.config.endThreshold,
+                    speechProbability: silero.lastSpeechProbability
                 )
+                #if DEBUG
+                snap.debugPauseProbes = silero.takeDebugPauseProbes()
+                #endif
+                then(snap)
             } else {
                 let events = self.energyVAD.process(samples)
                 then(
@@ -130,4 +139,18 @@ public final class AudioPipeline: @unchecked Sendable {
             }
         }
     }
+
+    #if DEBUG
+    public func flushWithDebugProbes(then: @escaping (EnergyVAD.Event?, [SileroVAD.DebugResolvedPauseProbe]) -> Void) {
+        queue.async {
+            if let silero = self.sileroVAD {
+                let event = silero.flush()
+                let probes = silero.takeDebugPauseProbes()
+                then(event, probes)
+            } else {
+                then(self.energyVAD.flush(), [])
+            }
+        }
+    }
+    #endif
 }

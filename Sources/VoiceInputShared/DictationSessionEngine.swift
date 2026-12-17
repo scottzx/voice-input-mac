@@ -95,6 +95,23 @@ public final class DictationSessionEngine {
     public var waitForEditorIdle: (() async -> Void)?
     public var onASRCompleted: ((_ audioSeconds: Double, _ latencyMs: Int) -> Void)?
     public var onLog: ((String) -> Void)?
+    #if DEBUG
+    public var devAudioCapture: DevAudioCapture?
+    /// Delay window for resolving an ended utterance's 288 ms probe as `ended_quick_restart` vs `ended_idle`.
+    public var debugPauseProbeSettleSeconds: TimeInterval = 1.5
+    public var debugQuickRestartThresholdSeconds: TimeInterval = 1.2
+
+    private struct PendingEndedPauseProbe {
+        let probe: SileroVAD.DebugPauseProbe
+        let utteranceId: String?
+        let endedAt: Date
+        var utteranceRawASR: String?
+    }
+
+    private var pendingEndedPauseProbe: PendingEndedPauseProbe?
+    private var pendingEndedPauseProbeTask: Task<Void, Never>?
+    private var lastEndedUtteranceIdForDebug: String?
+    #endif
 
     public private(set) var pendingUtterances: Int = 0
     public private(set) var livePreviewText: String = ""
@@ -118,10 +135,16 @@ public final class DictationSessionEngine {
         self.transcriber = transcriber
         self.polisher = polisher
         self.config = config
+        #if DEBUG
+        self.devAudioCapture = DevAudioCapture.defaultIfHostApp()
+        #endif
     }
 
     /// Resets active utterance and streaming state (e.g. when starting/stopping a session).
     public func resetStreamingState(clearPendingCount: Bool = false) {
+        #if DEBUG
+        finalizePendingEndedPauseProbe(as: .endedIdle, nextUtteranceId: nil, nextSpeechGapMs: nil)
+        #endif
         speechGeneration += 1
         activeUtteranceId = nil
         sentPartialForActiveUtterance = false
@@ -135,8 +158,13 @@ public final class DictationSessionEngine {
     /// Feeds a VAD snapshot on MainActor, handling events and live streaming preview scheduling.
     public func handleAudioSnapshot(_ snapshot: AudioPipeline.Snapshot, now: Date = Date()) {
         for event in snapshot.events {
-            handleVADEvent(event)
+            handleVADEvent(event, now: now)
         }
+        #if DEBUG
+        if !snapshot.debugPauseProbes.isEmpty {
+            handleDebugPauseProbes(snapshot.debugPauseProbes, now: now)
+        }
+        #endif
         if snapshot.events.isEmpty, snapshot.inSpeech, config.enableLiveStreaming {
             maybeTriggerLivePreview(now: now)
         }
@@ -144,6 +172,9 @@ public final class DictationSessionEngine {
 
     /// Flushes any in-progress speech segment when the user stops listening.
     public func flushActiveSpeech(completion: (() -> Void)? = nil) {
+        #if DEBUG
+        finalizePendingEndedPauseProbe(as: .endedIdle, nextUtteranceId: nil, nextSpeechGapMs: nil)
+        #endif
         speechGeneration += 1
         let flushedUtteranceId = activeUtteranceId ?? UUID().uuidString
         let hadPartial = sentPartialForActiveUtterance
@@ -152,6 +183,34 @@ public final class DictationSessionEngine {
         streamingPrefix.reset()
         livePreviewText = ""
 
+        #if DEBUG
+        pipeline.flushWithDebugProbes { [weak self] event, probes in
+            Task { @MainActor in
+                guard let self else { return }
+                if !probes.isEmpty, let devCapture = self.devAudioCapture {
+                    for resolved in probes {
+                        devCapture.recordPauseProbe(
+                            probe: resolved.probe,
+                            outcome: resolved.outcome,
+                            utteranceId: flushedUtteranceId,
+                            resumeGapMs: resolved.resumeGapMs
+                        )
+                    }
+                }
+                if case .speechEnd(let pcm) = event {
+                    self.enqueueUtterance(pcm, utteranceId: flushedUtteranceId, hadPartial: hadPartial)
+                } else {
+                    if hadPartial {
+                        self.emitCancelPartial(utteranceId: flushedUtteranceId)
+                    }
+                    if self.pendingUtterances == 0 {
+                        self.onPhaseEvent?(.utteranceIdle)
+                    }
+                }
+                completion?()
+            }
+        }
+        #else
         pipeline.flush { [weak self] event in
             Task { @MainActor in
                 guard let self else { return }
@@ -168,13 +227,29 @@ public final class DictationSessionEngine {
                 completion?()
             }
         }
+        #endif
     }
 
-    private func handleVADEvent(_ event: EnergyVAD.Event) {
+    private func handleVADEvent(_ event: EnergyVAD.Event, now: Date) {
         switch event {
         case .speechStart:
             speechGeneration += 1
-            activeUtteranceId = UUID().uuidString
+            let newId = UUID().uuidString
+            #if DEBUG
+            if let pending = pendingEndedPauseProbe {
+                let gapSec = now.timeIntervalSince(pending.endedAt)
+                if gapSec >= 0 && gapSec <= debugQuickRestartThresholdSeconds {
+                    finalizePendingEndedPauseProbe(
+                        as: .endedQuickRestart,
+                        nextUtteranceId: newId,
+                        nextSpeechGapMs: Int((gapSec * 1000.0).rounded())
+                    )
+                } else {
+                    finalizePendingEndedPauseProbe(as: .endedIdle, nextUtteranceId: nil, nextSpeechGapMs: nil)
+                }
+            }
+            #endif
+            activeUtteranceId = newId
             sentPartialForActiveUtterance = false
             streamingPrefix.reset()
             livePreviewText = ""
@@ -185,6 +260,9 @@ public final class DictationSessionEngine {
             if sentPartialForActiveUtterance, let id = activeUtteranceId {
                 emitCancelPartial(utteranceId: id)
             }
+            #if DEBUG
+            lastEndedUtteranceIdForDebug = activeUtteranceId
+            #endif
             activeUtteranceId = nil
             sentPartialForActiveUtterance = false
             streamingPrefix.reset()
@@ -195,6 +273,9 @@ public final class DictationSessionEngine {
             speechGeneration += 1
             let utteranceId = activeUtteranceId ?? UUID().uuidString
             let hadPartial = sentPartialForActiveUtterance
+            #if DEBUG
+            lastEndedUtteranceIdForDebug = utteranceId
+            #endif
             activeUtteranceId = nil
             sentPartialForActiveUtterance = false
             streamingPrefix.reset()
@@ -202,6 +283,63 @@ public final class DictationSessionEngine {
             enqueueUtterance(pcm, utteranceId: utteranceId, hadPartial: hadPartial)
         }
     }
+
+    #if DEBUG
+    private func handleDebugPauseProbes(_ probes: [SileroVAD.DebugResolvedPauseProbe], now: Date) {
+        guard let devCapture = devAudioCapture else { return }
+        for resolved in probes {
+            switch resolved.outcome {
+            case .resumedInUtterance:
+                devCapture.recordPauseProbe(
+                    probe: resolved.probe,
+                    outcome: .resumedInUtterance,
+                    utteranceId: activeUtteranceId ?? lastEndedUtteranceIdForDebug,
+                    resumeGapMs: resolved.resumeGapMs
+                )
+            case .discardedShort, .flushedByUser:
+                devCapture.recordPauseProbe(
+                    probe: resolved.probe,
+                    outcome: resolved.outcome,
+                    utteranceId: lastEndedUtteranceIdForDebug ?? activeUtteranceId,
+                    resumeGapMs: resolved.resumeGapMs
+                )
+            case .endedIdle, .endedQuickRestart:
+                finalizePendingEndedPauseProbe(as: .endedIdle, nextUtteranceId: nil, nextSpeechGapMs: nil)
+                pendingEndedPauseProbe = PendingEndedPauseProbe(
+                    probe: resolved.probe,
+                    utteranceId: lastEndedUtteranceIdForDebug,
+                    endedAt: now,
+                    utteranceRawASR: nil
+                )
+                let delayNs = UInt64(max(0.05, debugPauseProbeSettleSeconds) * 1_000_000_000)
+                pendingEndedPauseProbeTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: delayNs)
+                    guard !Task.isCancelled, let self else { return }
+                    self.finalizePendingEndedPauseProbe(as: .endedIdle, nextUtteranceId: nil, nextSpeechGapMs: nil)
+                }
+            }
+        }
+    }
+
+    private func finalizePendingEndedPauseProbe(
+        as outcome: SileroVAD.DebugPauseOutcome,
+        nextUtteranceId: String?,
+        nextSpeechGapMs: Int?
+    ) {
+        pendingEndedPauseProbeTask?.cancel()
+        pendingEndedPauseProbeTask = nil
+        guard let pending = pendingEndedPauseProbe else { return }
+        pendingEndedPauseProbe = nil
+        devAudioCapture?.recordPauseProbe(
+            probe: pending.probe,
+            outcome: outcome,
+            utteranceId: pending.utteranceId,
+            nextUtteranceId: nextUtteranceId,
+            nextSpeechGapMs: nextSpeechGapMs,
+            utteranceRawASR: pending.utteranceRawASR
+        )
+    }
+    #endif
 
     private func maybeTriggerLivePreview(now: Date) {
         guard !partialPreviewInFlight,
@@ -256,6 +394,9 @@ public final class DictationSessionEngine {
         let seconds = Double(pcm.count) / 16_000.0
         let asrStart = Date()
         let transcriber = self.transcriber
+        #if DEBUG
+        let devCapture = self.devAudioCapture
+        #endif
 
         transcribeQueue.async { [weak self] in
             let normalized = AudioGainNormalizer.normalizeForASR(pcm)
@@ -266,7 +407,27 @@ public final class DictationSessionEngine {
                 result = .failure(error)
             }
             let asrMs = Int(Date().timeIntervalSince(asrStart) * 1000)
+            #if DEBUG
+            if let devCapture, case .success(let rawText) = result {
+                devCapture.record(
+                    pcm: pcm,
+                    utteranceId: utteranceId,
+                    durationSeconds: seconds,
+                    rawASR: rawText,
+                    backend: transcriber.backendName,
+                    modelPath: transcriber.modelPath
+                )
+            }
+            #endif
             Task { @MainActor in
+                #if DEBUG
+                if case .success(let rawText) = result,
+                   var pending = self?.pendingEndedPauseProbe,
+                   pending.utteranceId == utteranceId {
+                    pending.utteranceRawASR = rawText
+                    self?.pendingEndedPauseProbe = pending
+                }
+                #endif
                 self?.onASRCompleted?(seconds, asrMs)
                 self?.finishUtterance(result, utteranceId: utteranceId, hadPartial: hadPartial, asrLatencyMs: asrMs)
             }
