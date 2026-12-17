@@ -198,6 +198,7 @@ final class IOSVoiceController: ObservableObject {
     private var lastSpeechActivityAt: Date = .distantPast
     private var llmPreloadTask: Task<Void, Never>?
     private var heartbeatTimer: Timer?
+    private nonisolated(unsafe) var terminateObserver: NSObjectProtocol?
     private var lastIPCPublishAt: Date = .distantPast
     private var lastLevelUIUpdateAt: Date = .distantPast
     private var lastPublishedState: VoiceSessionState = .inactive
@@ -278,14 +279,33 @@ final class IOSVoiceController: ObservableObject {
             }
         }
 
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleAppWillTerminate()
+            }
+        }
+
         syncPolisherConfig()
         refreshMemoryStats()
         publishStatus(force: true)
     }
 
     deinit {
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+        }
         heartbeatTimer?.invalidate()
         darwinBridge.stopAll()
+    }
+
+    private func handleAppWillTerminate() {
+        guard sessionActive else { return }
+        log("应用即将终止，同步标记后台语音会话已关闭")
+        stopSession()
     }
 
     func onAppear() {
@@ -548,8 +568,9 @@ final class IOSVoiceController: ObservableObject {
                 publishStatus(force: true)
             }
         case .keyboardAppeared:
-            guard sessionActive else { return }
-            audioCapture.noteExternalActivity()
+            if sessionActive {
+                audioCapture.noteExternalActivity()
+            }
             publishStatus(force: true)
         case .keyboardDismissed:
             guard sessionActive,

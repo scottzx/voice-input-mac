@@ -313,6 +313,31 @@ public final class VoiceIPCStore: @unchecked Sendable {
         read(VoiceIPCStatusSnapshot.self, from: VoiceInputAppGroup.statusFileURL) ?? VoiceIPCStatusSnapshot()
     }
 
+    public func markSessionInactiveIfUnchanged(expectedUpdatedAt: Date) {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        let current = readStatus()
+        guard current.sessionActive, current.updatedAt <= expectedUpdatedAt else { return }
+        let inactive = VoiceIPCStatusSnapshot(
+            sessionActive: false,
+            state: .inactive,
+            audioLevel: 0,
+            statusText: VoiceSessionState.inactive.shortLabel,
+            livePreviewText: nil,
+            polishEnabled: current.polishEnabled,
+            modelsReady: current.modelsReady,
+            errorMessage: nil,
+            updatedAt: Date()
+        )
+        write(inactive, to: VoiceInputAppGroup.statusFileURL)
+    }
+
+    public func isCommandConsumed(_ commandId: String) -> Bool {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        return readCursor(from: VoiceInputAppGroup.consumedCommandCursorFileURL) == commandId
+    }
+
     public func writeResult(_ result: VoiceIPCResult, notify: Bool = true) {
         queueLock.lock()
         var queue = read([VoiceIPCResult].self, from: VoiceInputAppGroup.resultsQueueFileURL) ?? []

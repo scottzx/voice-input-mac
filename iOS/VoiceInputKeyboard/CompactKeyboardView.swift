@@ -78,7 +78,7 @@ final class CompactKeyboardView: UIView {
     private let composingBadge = UIButton(type: .system)
     private let candidateScrollView = UIScrollView()
     private let candidateStack = UIStackView()
-    private let expandGridButton = UIButton(type: .system)
+    private let expandGridButton = HitExpandedButton(type: .system)
 
     private let keysStack = UIStackView()
     private let candidateGridOverlay = UIScrollView()
@@ -255,15 +255,14 @@ final class CompactKeyboardView: UIView {
         candidateStack.translatesAutoresizingMaskIntoConstraints = false
         candidateScrollView.addSubview(candidateStack)
 
-        expandGridButton.setImage(
-            UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)),
-            for: .normal
-        )
-        expandGridButton.tintColor = YiJieTheme.keyboardTextMutedUI
+        expandGridButton.hitTestInsets = UIEdgeInsets(top: 0, left: -6, bottom: 0, right: 0)
+        expandGridButton.addTarget(self, action: #selector(keyTouchDown(_:)), for: .touchDown)
+        expandGridButton.addTarget(self, action: #selector(keyTouchUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         expandGridButton.addTarget(self, action: #selector(toggleCandidateGrid), for: .touchUpInside)
         expandGridButton.isHidden = true
-        expandGridButton.setContentHuggingPriority(.required, for: .horizontal)
-        expandGridButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        expandGridButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        expandGridButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        refreshExpandGridButtonAppearance()
 
         candidateRowStack.axis = .horizontal
         candidateRowStack.spacing = 6
@@ -297,6 +296,11 @@ final class CompactKeyboardView: UIView {
         candidateGridStack.translatesAutoresizingMaskIntoConstraints = false
         candidateGridOverlay.addSubview(candidateGridStack)
 
+        let expandWidthConstraint = expandGridButton.widthAnchor.constraint(equalToConstant: 52)
+        expandWidthConstraint.priority = UILayoutPriority(999)
+        let expandHeightConstraint = expandGridButton.heightAnchor.constraint(equalTo: candidateRowStack.heightAnchor)
+        expandHeightConstraint.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -320,14 +324,14 @@ final class CompactKeyboardView: UIView {
             candidateBar.heightAnchor.constraint(equalToConstant: 52),
 
             candidateRowStack.leadingAnchor.constraint(equalTo: candidateBar.leadingAnchor, constant: 8),
-            candidateRowStack.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor, constant: -8),
+            candidateRowStack.trailingAnchor.constraint(equalTo: candidateBar.trailingAnchor),
             candidateRowStack.topAnchor.constraint(equalTo: candidateBar.topAnchor),
             candidateRowStack.bottomAnchor.constraint(equalTo: candidateBar.bottomAnchor),
 
             candidateScrollView.heightAnchor.constraint(equalTo: candidateRowStack.heightAnchor),
 
-            expandGridButton.widthAnchor.constraint(equalToConstant: 44),
-            expandGridButton.heightAnchor.constraint(equalToConstant: 44),
+            expandWidthConstraint,
+            expandHeightConstraint,
 
             candidateStack.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
             candidateStack.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
@@ -351,6 +355,27 @@ final class CompactKeyboardView: UIView {
             candidateGridStack.bottomAnchor.constraint(equalTo: candidateGridOverlay.contentLayoutGuide.bottomAnchor, constant: -8),
             candidateGridStack.widthAnchor.constraint(equalTo: candidateGridOverlay.frameLayoutGuide.widthAnchor, constant: -16),
         ])
+    }
+
+    private func refreshExpandGridButtonAppearance() {
+        var config = UIButton.Configuration.filled()
+        config.image = UIImage(
+            systemName: isCandidateGridExpanded ? "chevron.up" : "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        config.baseBackgroundColor = isCandidateGridExpanded
+            ? YiJieTheme.keyboardPrimaryKeyBgUI
+            : YiJieTheme.keyboardIdlePillBgUI
+        config.baseForegroundColor = YiJieTheme.keyboardTextPrimaryUI
+        config.background.strokeColor = isCandidateGridExpanded
+            ? YiJieTheme.keyboardPrimaryKeyBorderUI
+            : YiJieTheme.keyboardKeyBorderUI
+        config.background.strokeWidth = 0.75
+        config.background.cornerRadius = 10
+        config.background.backgroundInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 8)
+        expandGridButton.configuration = config
+        expandGridButton.accessibilityLabel = isCandidateGridExpanded ? "收起更多候选词" : "展开更多候选词"
     }
 
     private func configureLangToggleButton() {
@@ -465,7 +490,10 @@ final class CompactKeyboardView: UIView {
         }
     }
 
-    func applyLayout(_ newLayout: CompactKeyboardLayout) {
+    func applyLayout(_ newLayout: CompactKeyboardLayout, force: Bool = false) {
+        guard force || newLayout != layout || keysStack.arrangedSubviews.isEmpty else {
+            return
+        }
         if layout == .pinyin && newLayout != .pinyin {
             commitPendingCompositionIfNeeded()
         }
@@ -690,15 +718,11 @@ final class CompactKeyboardView: UIView {
         // Everything else stays one tap away in the expanded grid.
         let stripCandidates = isComposing ? Array(currentCandidates.prefix(Self.stripCandidateLimit)) : []
         expandGridButton.isHidden = !(isComposing && currentCandidates.count > Self.stripCandidateLimit)
-        expandGridButton.setImage(
-            UIImage(
-                systemName: isCandidateGridExpanded ? "chevron.up" : "chevron.down",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-            ),
-            for: .normal
-        )
+        refreshExpandGridButtonAppearance()
 
-        candidateScrollView.contentInset = .zero
+        candidateScrollView.contentInset = expandGridButton.isHidden
+            ? UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 8)
+            : .zero
         candidateScrollView.setContentOffset(.zero, animated: false)
 
         if isComposing {
@@ -937,15 +961,14 @@ final class CompactKeyboardView: UIView {
     }
 
     @objc private func toggleCandidateGrid() {
+        lightImpact.impactOccurred()
         isCandidateGridExpanded.toggle()
         candidateGridOverlay.isHidden = !isCandidateGridExpanded
         if isCandidateGridExpanded {
+            candidateGridOverlay.setContentOffset(.zero, animated: false)
             rebuildCandidateGrid()
         }
-        expandGridButton.setImage(
-            UIImage(systemName: isCandidateGridExpanded ? "chevron.up" : "chevron.down"),
-            for: .normal
-        )
+        refreshExpandGridButtonAppearance()
     }
 
     @objc private func toggleLanguage() {
@@ -1007,11 +1030,22 @@ final class CompactKeyboardView: UIView {
         super.traitCollectionDidChange(previousTraitCollection)
         guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
         configureLangToggleButton()
+        refreshExpandGridButtonAppearance()
         refreshVoiceButtonAppearance()
         composingBadge.layer.borderColor = YiJieTheme.keyboardComposingBorderUI.cgColor
         cursorLeftButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         cursorRightButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
         collapseToVoiceButton.layer.borderColor = YiJieTheme.keyboardKeyBorderUI.cgColor
-        applyLayout(layout)
+        applyLayout(layout, force: true)
+    }
+}
+
+/// Button with expanded touch hit-testing insets so adjacent stack spacing never acts as a dead zone.
+private final class HitExpandedButton: UIButton {
+    var hitTestInsets: UIEdgeInsets = .zero
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard isEnabled, !isHidden, alpha > 0.01 else { return false }
+        return bounds.inset(by: hitTestInsets).contains(point)
     }
 }

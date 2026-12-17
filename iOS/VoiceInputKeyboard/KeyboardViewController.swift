@@ -25,6 +25,7 @@ final class KeyboardViewController: UIInputViewController {
     private var deleteRepeatTimer: Timer?
     private var freshnessTimer: Timer?
     private var resultSyncTimer: Timer?
+    private var commandAckTimer: Timer?
     private var isViewVisible = false
     private var isJumpingToHost = false
 
@@ -59,8 +60,12 @@ final class KeyboardViewController: UIInputViewController {
         activateHeightConstraintIfNeeded()
         applyMode(mode, animated: false)
         startFreshnessTimer()
-        if hasFullAccess, VoiceIPCStore.shared.readStatus().isSessionFresh() {
-            sendCommand(.keyboardAppeared)
+        if hasFullAccess {
+            let status = VoiceIPCStore.shared.readStatus()
+            if status.isSessionFresh() {
+                let cmd = sendCommand(.keyboardAppeared)
+                scheduleLivenessCheck(for: cmd, baselineUpdatedAt: status.updatedAt, autoWakeOnTimeout: false)
+            }
         }
         logKeyboard("keyboard viewWillAppear hasFullAccess=\(hasFullAccess)")
     }
@@ -80,6 +85,7 @@ final class KeyboardViewController: UIInputViewController {
         notificationBridge.stopAll()
         stopFreshnessTimer()
         stopResultSyncTimer()
+        stopCommandAckTimer()
         stopContinuousDelete()
         compactKeyboardView.commitPendingCompositionIfNeeded()
         inlineEditor.commitActive()
@@ -95,6 +101,7 @@ final class KeyboardViewController: UIInputViewController {
         notificationBridge.stopAll()
         stopFreshnessTimer()
         stopResultSyncTimer()
+        stopCommandAckTimer()
     }
 
     override func updateViewConstraints() {
@@ -158,6 +165,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func subscribeNotifications() {
         notificationBridge.observe(VoiceDarwinNotification.status) { [weak self] in
+            self?.stopCommandAckTimer()
             self?.refreshStatusUI()
         }
         notificationBridge.observe(VoiceDarwinNotification.result) { [weak self] in
@@ -303,11 +311,51 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private func sendCommand(_ action: VoiceIPCCommand.Action, boolValue: Bool? = nil) {
-        VoiceIPCStore.shared.sendCommand(VoiceIPCCommand(action: action, boolValue: boolValue))
+    @discardableResult
+    private func sendCommand(_ action: VoiceIPCCommand.Action, boolValue: Bool? = nil) -> VoiceIPCCommand {
+        let command = VoiceIPCCommand(action: action, boolValue: boolValue)
+        VoiceIPCStore.shared.sendCommand(command)
+        return command
+    }
+
+    /// Detects a manually killed or suspended host app whose stale `status.json` still looks fresh.
+    /// If the host neither consumes `command` nor publishes newer status within `timeout`,
+    /// marks the stale snapshot inactive and (when triggered by a voice tap) jumps to wake the host app.
+    private func scheduleLivenessCheck(
+        for command: VoiceIPCCommand,
+        baselineUpdatedAt: Date,
+        autoWakeOnTimeout: Bool,
+        timeout: TimeInterval = 0.55
+    ) {
+        stopCommandAckTimer()
+        commandAckTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.commandAckTimer = nil
+            guard self.isViewVisible, self.hasFullAccess, !self.isJumpingToHost else { return }
+            if VoiceIPCStore.shared.isCommandConsumed(command.id) {
+                return
+            }
+            let latest = VoiceIPCStore.shared.readStatus()
+            if latest.updatedAt > baselineUpdatedAt {
+                self.refreshStatusUI()
+                return
+            }
+            self.logKeyboard("host unresponsive for \(command.action.rawValue) -> mark inactive (autoWake=\(autoWakeOnTimeout))")
+            VoiceIPCStore.shared.markSessionInactiveIfUnchanged(expectedUpdatedAt: baselineUpdatedAt)
+            self.refreshStatusUI()
+            if autoWakeOnTimeout {
+                self.openHostApp(autostart: true)
+            }
+        }
+    }
+
+    private func stopCommandAckTimer() {
+        commandAckTimer?.invalidate()
+        commandAckTimer = nil
     }
 
     private func openHostApp(autostart: Bool) {
+        stopCommandAckTimer()
         isJumpingToHost = true
         VoiceIPCStore.shared.markWakeRequested()
         var components = URLComponents()
@@ -348,12 +396,14 @@ final class KeyboardViewController: UIInputViewController {
         }
         let status = VoiceIPCStore.shared.readStatus()
         if status.isSessionFresh() {
+            let cmd: VoiceIPCCommand
             switch status.state {
             case .listening, .capturing:
-                sendCommand(.stopDictation)
+                cmd = sendCommand(.stopDictation)
             default:
-                sendCommand(.startDictation)
+                cmd = sendCommand(.startDictation)
             }
+            scheduleLivenessCheck(for: cmd, baselineUpdatedAt: status.updatedAt, autoWakeOnTimeout: true)
         } else {
             openHostApp(autostart: true)
         }
@@ -410,6 +460,7 @@ final class KeyboardViewController: UIInputViewController {
         stopContinuousDelete()
         stopFreshnessTimer()
         stopResultSyncTimer()
+        stopCommandAckTimer()
     }
 }
 
