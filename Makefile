@@ -77,6 +77,7 @@ ios-ipa: ios-proj
 		-authenticationKeyPath "$$ASC_KEY_PATH" -authenticationKeyID "$$ASC_KEY_ID" -authenticationKeyIssuerID "$$ASC_ISSUER_ID"
 	rm -rf "$(IOS_OTA_UNPACK)" && mkdir -p "$(IOS_OTA_UNPACK)"
 	unzip -q -o "$(IOS_OTA_EXPORT)/VoiceInputiOS.ipa" -d "$(IOS_OTA_UNPACK)"
+	./scripts/verify_no_dev_capture.sh "$(IOS_OTA_UNPACK)/Payload/VoiceInputiOS.app/VoiceInputiOS" "$(IOS_OTA_UNPACK)/Payload/VoiceInputiOS.app/PlugIns/VoiceInputKeyboard.appex/VoiceInputKeyboard"
 	python3 scripts/package_ios_ipa.py --app "$(IOS_OTA_UNPACK)/Payload/VoiceInputiOS.app" --out-dir "$(CURDIR)/dist/ios-ota" --base-url "$(IOS_OTA_BASE_URL)"
 
 # 注册设备并创建 Ad Hoc 描述文件（itms-services 网页分发要求描述文件列出设备 UDID）。
@@ -108,6 +109,7 @@ $(XCFRAMEWORK):
 app: setup-llama
 	swift build $(SWIFT_FLAGS) --product VoiceInputMac
 	TRANSCRIBE_XCFRAMEWORK_PATH="$(BUNDLE_XCFRAMEWORK)" LLAMA_XCFRAMEWORK_PATH="$(CURDIR)/Vendor/llama.xcframework" ./scripts/bundle_app.sh "$(BIN_DIR)/VoiceInputMac" "$(APP)"
+	@if [ "$(CONFIG)" = "release" ]; then ./scripts/verify_no_dev_capture.sh "$(APP)/Contents/MacOS/VoiceInputMac"; fi
 	@$(MAKE) prune
 
 test:

@@ -82,6 +82,56 @@ final class PolishEnhancementsTests: XCTestCase {
         XCTAssertEqual(HotwordDictionary.apply("麦克端和克劳德", rules: devOnly), "麦克端和Claude")
     }
 
+    func testLatinGarbledPresetRulesLongestFirstCaseInsensitiveAndNoDuplicates() {
+        let defaultConfig = PolisherConfig()
+        XCTAssertTrue(defaultConfig.enabledBuiltInHotwordCategories.contains(.latinGarbled))
+
+        let allBuiltIn = HotwordDictionary.builtInRules(for: HotwordPresetCategory.allCases)
+        let totalRawRules = HotwordPresetCategory.allCases.reduce(0) { $0 + $1.rules.count }
+        XCTAssertEqual(allBuiltIn.count, totalRawRules, "Built-in categories should not define duplicate keys")
+
+        // All required latinGarbled mappings + existing 灵动导 -> 灵动岛
+        let sample1 = "我们现在用que3ASR0.6B替换sense voice，通过metal和apple arant做本地离线推理，顺便测一下web socket和JSON的延迟。"
+        XCTAssertEqual(
+            HotwordDictionary.apply(sample1, rules: allBuiltIn),
+            "我们现在用Qwen3 ASR 0.6B替换SenseVoice，通过Metal和Apple Accelerate做本地离线推理，顺便测一下WebSocket和JSON的延迟。"
+        )
+
+        let sample2 = "帮我把git have上面那个TR合并到main分支，把excode里的provising profilefile更新一下，发t flight。"
+        XCTAssertEqual(
+            HotwordDictionary.apply(sample2, rules: allBuiltIn),
+            "帮我把GitHub上面那个TR合并到main分支，把Xcode里的Provisioning Profile更新一下，发TestFlight。"
+        )
+
+        let sample3 = "在iphone15B上把que3ASR和qui3ASR0.6B接进来，再调整灵动导排版。"
+        XCTAssertEqual(
+            HotwordDictionary.apply(sample3, rules: allBuiltIn),
+            "在iPhone 15 Pro上把Qwen3 ASR和Qwen3 ASR 0.6B接进来，再调整灵动岛排版。"
+        )
+
+        // Longest key first: que3ASR0.6B must not be partially matched as "Qwen3 ASR0.6B"
+        XCTAssertEqual(
+            HotwordDictionary.apply("que3ASR0.6B vs que3ASR", rules: HotwordPresetCategory.latinGarbled.rules),
+            "Qwen3 ASR 0.6B vs Qwen3 ASR"
+        )
+
+        // ASCII keys match case-insensitively
+        XCTAssertEqual(
+            HotwordDictionary.apply("GIT HAVE + ExCode + IPHONE15B + METAL + T FLIGHT", rules: HotwordPresetCategory.latinGarbled.rules),
+            "GitHub + Xcode + iPhone 15 Pro + Metal + TestFlight"
+        )
+
+        // Pure Chinese key matches literally and does not affect unrelated Chinese/ASCII text
+        XCTAssertEqual(
+            HotwordDictionary.apply("灵动导和灵动岛", rules: allBuiltIn),
+            "灵动岛和灵动岛"
+        )
+
+        // Unmatched text and high-risk TR / words containing "tr" stay untouched
+        let untouched = "保持原样：TR、string、true、control、transcribe 都不应被误改。"
+        XCTAssertEqual(HotwordDictionary.apply(untouched, rules: allBuiltIn), untouched)
+    }
+
     // MARK: - PolishGuardrails
 
     func testGuardrailsAcceptValidPolish() {

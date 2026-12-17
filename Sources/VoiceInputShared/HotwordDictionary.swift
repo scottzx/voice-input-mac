@@ -18,6 +18,7 @@ public enum HotwordPresetCategory: String, Codable, CaseIterable, Identifiable, 
     case appleAndDevices
     case devAndAI
     case brandAndProduct
+    case latinGarbled
 
     public var id: String { rawValue }
 
@@ -26,6 +27,7 @@ public enum HotwordPresetCategory: String, Codable, CaseIterable, Identifiable, 
         case .appleAndDevices: return "苹果与数码设备"
         case .devAndAI: return "开发与 AI 术语"
         case .brandAndProduct: return "品牌与高频专名"
+        case .latinGarbled: return "英文术语纠错"
         }
     }
 
@@ -34,6 +36,7 @@ public enum HotwordPresetCategory: String, Codable, CaseIterable, Identifiable, 
         case .appleAndDevices: return "Mac端、MacBook、iPhone、灵动岛、AirPods、TestFlight"
         case .devAndAI: return "Claude、GitHub、Swift、Xcode、OpenAI、ChatGPT、Codex"
         case .brandAndProduct: return "一芥、原构工场、飞书、macOS、iOS"
+        case .latinGarbled: return "GitHub、Xcode、TestFlight、Provisioning Profile、Qwen3 ASR、SenseVoice"
         }
     }
 
@@ -79,6 +82,22 @@ public enum HotwordPresetCategory: String, Codable, CaseIterable, Identifiable, 
                 HotwordRule(wrong: "微辛", correct: "微信"),
                 HotwordRule(wrong: "麦克欧斯", correct: "macOS"),
                 HotwordRule(wrong: "艾欧斯", correct: "iOS"),
+            ]
+        case .latinGarbled:
+            return [
+                HotwordRule(wrong: "provising profilefile", correct: "Provisioning Profile"),
+                HotwordRule(wrong: "que3ASR0.6B", correct: "Qwen3 ASR 0.6B"),
+                HotwordRule(wrong: "qui3ASR0.6B", correct: "Qwen3 ASR 0.6B"),
+                HotwordRule(wrong: "apple arant", correct: "Apple Accelerate"),
+                HotwordRule(wrong: "sense voice", correct: "SenseVoice"),
+                HotwordRule(wrong: "web socket", correct: "WebSocket"),
+                HotwordRule(wrong: "iphone15B", correct: "iPhone 15 Pro"),
+                HotwordRule(wrong: "git have", correct: "GitHub"),
+                HotwordRule(wrong: "t flight", correct: "TestFlight"),
+                HotwordRule(wrong: "que3ASR", correct: "Qwen3 ASR"),
+                HotwordRule(wrong: "qui3ASR", correct: "Qwen3 ASR"),
+                HotwordRule(wrong: "excode", correct: "Xcode"),
+                HotwordRule(wrong: "metal", correct: "Metal"),
             ]
         }
     }

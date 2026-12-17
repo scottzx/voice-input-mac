@@ -99,6 +99,10 @@ xcodebuild \
   MARKETING_VERSION="$MARKETING_VER" \
   archive
 
+"$ROOT/scripts/verify_no_dev_capture.sh" \
+  "$ARCHIVE_PATH/Products/Applications/VoiceInputiOS.app/VoiceInputiOS" \
+  "$ARCHIVE_PATH/Products/Applications/VoiceInputiOS.app/PlugIns/VoiceInputKeyboard.appex/VoiceInputKeyboard"
+
 if [[ "$ARCHIVE_ONLY" -eq 1 ]]; then
   echo "==> Archive verified at: $ARCHIVE_PATH"
   exit 0
